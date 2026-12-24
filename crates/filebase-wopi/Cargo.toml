@@ -1,0 +1,19 @@
+[package]
+name = "filebase-wopi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+deadpool-redis.workspace = true
+filebase-core.workspace = true
+filebase-engine.workspace = true
+futures-util.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true

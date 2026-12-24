@@ -1,0 +1,31 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / pnpm
+node_modules/
+plugins/*/dist/
+.pnpm-store/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Env & secrets
+.env
+deploy/docker-compose/.env
+
+# Local data / backups / offline archives
+backups/
+*.tar
+*.tar.gz
+*.tgz
+deploy/docker-compose/models/*
+!deploy/docker-compose/models/README.md
+deploy/docker-compose/fonts/*
+!deploy/docker-compose/fonts/README.md
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/

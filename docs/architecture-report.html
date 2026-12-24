@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filebase 架构规划最终定稿</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--background, #ffffff);
+    color: var(--foreground, #171717);
+    font-family: var(--font-sans, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+    font-size: 15px;
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .fb-root {
+    --fb-accent: var(--chart-1, #2563eb);
+    --fb-ok: var(--chart-2, #0d9488);
+    --fb-warn: var(--chart-3, #b45309);
+    --fb-risk: var(--chart-5, #dc2626);
+    --fb-surface: var(--card, #f8fafc);
+    --fb-surface-alt: var(--muted, #f1f5f9);
+    --fb-fg: var(--foreground, #171717);
+    --fb-muted: var(--muted-foreground, #64748b);
+    --fb-border: var(--border, #e5e7eb);
+    --fb-radius: var(--radius, 10px);
+    --fb-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    width: 100%;
+    color: var(--fb-fg);
+  }
+
+  .fb-hero { padding: 4px 0 22px 0; }
+  .fb-hero h1 {
+    margin: 0 0 10px 0;
+    font-size: 24px;
+    line-height: 1.3;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .fb-hero-lead {
+    margin: 0 0 14px 0;
+    font-size: 15px;
+    color: var(--fb-muted);
+  }
+  .fb-hero-lead strong { color: var(--fb-fg); font-weight: 600; }
+  .fb-meta-line {
+    font-size: 13px;
+    color: var(--fb-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+  .fb-meta-line span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .fb-meta-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--fb-ok); opacity: 0.85; }
+
+  .fb-nav-bar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--background, #ffffff);
+    border-bottom: 1px solid var(--fb-border);
+    margin-bottom: 28px;
+  }
+  .fb-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    min-width: 0;
+    flex: 1;
+  }
+  .fb-tabs::-webkit-scrollbar { display: none; }
+  .fb-tab {
+    appearance: none;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 12px 12px 10px 12px;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--fb-muted);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .fb-tab:hover {
+    color: var(--accent-foreground, var(--fb-fg));
+    background: color-mix(in srgb, var(--accent, #f1f5f9) 65%, transparent);
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+  }
+  .fb-tab.is-active {
+    color: var(--fb-fg);
+    font-weight: 600;
+    border-bottom-color: var(--primary, var(--fb-accent));
+  }
+  .fb-mode-btn {
+    appearance: none;
+    background: transparent;
+    border: 1px solid var(--fb-border);
+    color: var(--fb-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    margin-bottom: 2px;
+  }
+  .fb-mode-btn:hover { background: var(--accent, #f1f5f9); color: var(--accent-foreground, var(--fb-fg)); }
+
+  .fb-section { display: none; margin-bottom: 40px; }
+  .fb-section.is-active,
+  .fb-root.is-all-view .fb-section { display: block; }
+  .fb-root.is-all-view .fb-section { padding-bottom: 36px; border-bottom: 1px solid var(--fb-border); }
+  .fb-root.is-all-view .fb-section:last-of-type { border-bottom: none; }
+
+  .fb-sec-head { margin-bottom: 24px; }
+  .fb-sec-kicker { font-size: 12px; font-weight: 600; color: var(--fb-muted); letter-spacing: 0.04em; margin-bottom: 4px; }
+  .fb-sec-head h2 { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 700; letter-spacing: -0.015em; }
+  h3.fb-h3 { margin: 34px 0 14px 0; font-size: 15.5px; font-weight: 650; color: var(--fb-fg); }
+
+  .fb-takeaway {
+    margin: 0 0 28px 0;
+    padding: 4px 0 4px 16px;
+    border-left: 3px solid var(--fb-accent);
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--fb-fg);
+  }
+  .fb-takeaway strong { font-weight: 650; }
+  .fb-takeaway.is-note { border-left-color: var(--fb-warn); color: var(--fb-muted); font-size: 13.5px; margin: 22px 0; }
+
+  .fb-panel {
+    background: var(--fb-surface);
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius);
+    padding: 22px;
+    margin-bottom: 28px;
+  }
+  .fb-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .fb-panel-title { font-size: 14px; font-weight: 650; color: var(--fb-fg); }
+  .fb-panel-sub { font-size: 12.5px; color: var(--fb-muted); }
+
+  .fb-svg-wrap { width: 100%; overflow-x: auto; }
+  .fb-svg-wrap svg { display: block; width: 100%; height: auto; min-width: 680px; }
+
+  .fb-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .fb-card {
+    background: var(--fb-surface);
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius);
+    padding: 20px 22px;
+  }
+  .fb-card h4 { margin: 0 0 6px 0; font-size: 14.5px; font-weight: 650; }
+  .fb-card p { margin: 0; font-size: 13.5px; color: var(--fb-muted); line-height: 1.68; }
+
+  .fb-rows { border-top: 1px solid var(--fb-border); margin-bottom: 28px; }
+  .fb-row {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    gap: 16px;
+    padding: 15px 0;
+    border-bottom: 1px solid var(--fb-border);
+    align-items: baseline;
+  }
+  @media (max-width: 640px) { .fb-row { grid-template-columns: 1fr; gap: 4px; } }
+  .fb-row-key { font-size: 13px; font-weight: 650; color: var(--fb-fg); }
+  .fb-row-val { font-size: 14px; color: var(--fb-muted); line-height: 1.68; }
+  .fb-row-val strong { color: var(--fb-fg); font-weight: 600; }
+
+  .fb-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .fb-status::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: var(--fb-muted); flex-shrink: 0; }
+  .fb-status.is-ok { color: var(--fb-fg); }
+  .fb-status.is-ok::before { background: var(--fb-ok); }
+  .fb-status.is-risk { color: var(--fb-risk); }
+  .fb-status.is-risk::before { background: var(--fb-risk); }
+  .fb-status.is-warn { color: var(--fb-fg); }
+  .fb-status.is-warn::before { background: var(--fb-warn); }
+  .fb-status.is-none { color: var(--fb-muted); }
+  .fb-status.is-none::before { background: transparent; border: 1px solid var(--fb-muted); }
+
+  .fb-table-wrap { width: 100%; overflow-x: auto; margin-bottom: 28px; }
+  table.fb-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 560px; }
+  table.fb-table th, table.fb-table td {
+    padding: 13px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--fb-border);
+    vertical-align: top;
+    line-height: 1.6;
+  }
+  table.fb-table th:first-child, table.fb-table td:first-child { padding-left: 0; }
+  table.fb-table th:last-child, table.fb-table td:last-child { padding-right: 0; }
+  table.fb-table th { font-size: 12.5px; font-weight: 600; color: var(--fb-muted); border-bottom: 1.5px solid var(--fb-border); white-space: nowrap; }
+  table.fb-table td.is-muted { color: var(--fb-muted); }
+  table.fb-table td code, .fb-row-val code, .fb-details-body code, .fb-card code, p code {
+    font-family: var(--fb-mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--fb-surface-alt);
+    color: var(--fb-fg);
+  }
+
+  .fb-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .fb-seg-btn {
+    appearance: none;
+    background: transparent;
+    border: 1px solid var(--fb-border);
+    color: var(--fb-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .fb-seg-btn:hover { background: var(--accent, #f1f5f9); color: var(--accent-foreground, var(--fb-fg)); }
+  .fb-seg-btn.is-active { background: var(--fb-fg); border-color: var(--fb-fg); color: var(--background, #ffffff); }
+
+  details.fb-details {
+    border: 1px solid var(--fb-border);
+    border-radius: var(--fb-radius);
+    background: var(--fb-surface);
+    margin-bottom: 12px;
+    overflow: hidden;
+  }
+  details.fb-details > summary {
+    padding: 14px 20px;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--fb-fg);
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    user-select: none;
+  }
+  details.fb-details > summary:hover { background: var(--accent, #f1f5f9); color: var(--accent-foreground, var(--fb-fg)); }
+  details.fb-details > summary::-webkit-details-marker { display: none; }
+  details.fb-details > summary .fb-sum-right { font-size: 12px; font-weight: 400; color: var(--fb-muted); white-space: nowrap; }
+  details.fb-details[open] > summary { border-bottom: 1px solid var(--fb-border); }
+  details.fb-details[open] > summary .fb-sum-caret::before { content: "收起 ▴"; }
+  details.fb-details > summary .fb-sum-caret::before { content: "展开 ▾"; }
+  .fb-details-body { padding: 20px; background: var(--background, #ffffff); }
+  .fb-details-body .fb-table-wrap { margin-bottom: 0; }
+
+  .fb-code-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 12.5px; color: var(--fb-muted); }
+  .fb-copy-btn {
+    appearance: none;
+    border: 1px solid var(--fb-border);
+    background: var(--fb-surface);
+    color: var(--fb-fg);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .fb-copy-btn:hover { background: var(--accent, #f1f5f9); color: var(--accent-foreground, var(--fb-fg)); }
+  pre.fb-pre {
+    margin: 0;
+    padding: 18px;
+    border-radius: 8px;
+    background: var(--fb-surface-alt);
+    border: 1px solid var(--fb-border);
+    font-family: var(--fb-mono);
+    font-size: 12px;
+    line-height: 1.65;
+    overflow-x: auto;
+    color: var(--fb-fg);
+  }
+
+  .fb-mock-window { display: grid; grid-template-columns: 185px 1fr 195px; gap: 12px; }
+  @media (max-width: 760px) { .fb-mock-window { grid-template-columns: 1fr; } }
+  .fb-mock-col {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--fb-border);
+    border-radius: 8px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 12.5px;
+    min-height: 210px;
+  }
+  .fb-mock-label { font-size: 11.5px; font-weight: 650; color: var(--fb-muted); padding-bottom: 8px; border-bottom: 1px solid var(--fb-border); }
+  .fb-mock-line { padding: 6px 10px; border-radius: 6px; background: var(--fb-surface); font-size: 12.5px; }
+  .fb-mock-line.is-active { background: color-mix(in srgb, var(--fb-accent) 10%, transparent); color: var(--fb-accent); font-weight: 600; }
+  .fb-mock-input { margin-top: auto; padding: 8px 10px; border-radius: 6px; border: 1px dashed var(--fb-border); color: var(--fb-muted); font-size: 12px; }
+
+  .fb-seq-panel { display: none; }
+  .fb-seq-panel.is-active { display: block; }
+
+  .fb-ms-sum-left { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+  .fb-ms-week { font-size: 12px; color: var(--fb-muted); font-weight: 500; min-width: 64px; }
+  .fb-ms-goal { font-size: 13px; color: var(--fb-muted); font-weight: 400; }
+  .fb-ms-track { position: relative; height: 6px; border-radius: 999px; background: var(--fb-surface-alt); margin: 0 0 18px 0; overflow: hidden; }
+  .fb-ms-fill { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--fb-accent); }
+  .fb-ms-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; font-size: 13.5px; color: var(--fb-muted); }
+  .fb-ms-grid strong { color: var(--fb-fg); display: block; margin-bottom: 6px; font-size: 13px; }
+  .fb-ms-grid ul { margin: 0; padding-left: 18px; }
+  .fb-ms-grid li { margin-bottom: 4px; }
+
+  .fb-lock-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+  .fb-lock-list li { display: flex; align-items: baseline; gap: 10px; color: var(--fb-muted); }
+  .fb-lock-list li strong { color: var(--fb-fg); }
+  .fb-lock-check { color: var(--fb-ok); font-weight: 700; flex-shrink: 0; }
+
+  .fb-footer {
+    margin-top: 28px;
+    padding-top: 18px;
+    border-top: 1px solid var(--fb-border);
+    font-size: 12.5px;
+    color: var(--fb-muted);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fb-hidden { display: none !important; }
+
+  /* Standalone browser reading frame, dark theme & print styles */
+  html[data-fb-theme="dark"],
+  html[data-fb-theme="dark"] body {
+    color-scheme: dark;
+    background: #0b0f19;
+    color: #e2e8f0;
+  }
+  html[data-fb-theme="dark"] .fb-root {
+    --fb-surface: #111827;
+    --fb-surface-alt: #1e293b;
+    --fb-fg: #e2e8f0;
+    --fb-muted: #94a3b8;
+    --fb-border: #263244;
+    --fb-accent: #60a5fa;
+    --fb-ok: #2dd4bf;
+    --fb-warn: #fbbf24;
+    --fb-risk: #f87171;
+  }
+  html[data-fb-theme="dark"] .fb-nav-bar { background: #0b0f19; }
+  html[data-fb-theme="dark"] .fb-details-body,
+  html[data-fb-theme="dark"] .fb-mock-col { background: #0f172a; }
+  html[data-fb-theme="dark"] .fb-seg-btn.is-active { background: #e2e8f0; border-color: #e2e8f0; color: #0b0f19; }
+  html[data-fb-theme="dark"] .fb-tab.is-active { border-bottom-color: #60a5fa; color: #f8fafc; }
+  html[data-fb-theme="dark"] .fb-mode-btn,
+  html[data-fb-theme="dark"] .fb-copy-btn { background: #111827; color: #e2e8f0; border-color: #334155; }
+  html[data-fb-theme="dark"] svg [fill="var(--card, #f8fafc)"] { fill: #111827; }
+  html[data-fb-theme="dark"] svg [fill="var(--background, #ffffff)"] { fill: #0f172a; }
+  html[data-fb-theme="dark"] svg [fill="var(--muted, #f1f5f9)"] { fill: #1e293b; }
+  html[data-fb-theme="dark"] svg [fill="var(--foreground, #171717)"] { fill: #e2e8f0; }
+  html[data-fb-theme="dark"] svg [fill="var(--muted-foreground, #64748b)"] { fill: #94a3b8; }
+  html[data-fb-theme="dark"] svg [stroke="var(--border, #e5e7eb)"] { stroke: #334155; }
+  html[data-fb-theme="dark"] svg [fill="var(--chart-1, #2563eb)"] { fill: #60a5fa; }
+  html[data-fb-theme="dark"] svg [stroke="var(--chart-1, #2563eb)"] { stroke: #60a5fa; }
+  html[data-fb-theme="dark"] svg [fill="var(--chart-2, #0d9488)"] { fill: #2dd4bf; }
+  html[data-fb-theme="dark"] svg [stroke="var(--chart-2, #0d9488)"] { stroke: #2dd4bf; }
+  html[data-fb-theme="dark"] svg [fill="var(--chart-5, #dc2626)"] { fill: #f87171; }
+  html[data-fb-theme="dark"] svg [stroke="var(--chart-5, #dc2626)"] { stroke: #f87171; }
+  html[data-fb-theme="dark"] svg [stroke="var(--muted-foreground, #64748b)"] { stroke: #64748b; }
+
+  .fb-root {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 36px 28px 72px;
+  }
+  .fb-standalone-bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  @media print {
+    .fb-standalone-bar,
+    .fb-nav-bar,
+    .fb-seg,
+    .fb-copy-btn { display: none !important; }
+    .fb-root { max-width: none; padding: 0; }
+    .fb-section { display: block !important; border-bottom: 1px solid #cbd5e1; padding-bottom: 24px; }
+    .fb-panel, .fb-card { break-inside: avoid; }
+    details.fb-details > summary .fb-sum-caret::before { content: ""; }
+  }
+
+</style>
+</head>
+<body>
+<div class="fb-root" id="fbRoot">
+  <div class="fb-standalone-bar" id="standaloneBar"><button class="fb-mode-btn" type="button" id="themeToggleBtn">深浅色切换</button><button class="fb-mode-btn" type="button" id="printBtn">打印 / 导出 PDF</button></div>
+
+  <!-- Hero -->
+  <header class="fb-hero">
+    <h1>Filebase 架构规划最终定稿</h1>
+    <p class="fb-hero-lead">
+      为 <strong>DeepSeek Harness（DSH）</strong> 打造的<strong>单机纯引擎产物存储空间</strong>：上层控制面管多租户 RBAC，OpenViking 管记忆与 Context，<code>filebase</code> 专注文件真源、协同编辑与 GPU 派生解析。
+    </p>
+    <div class="fb-meta-line">
+      <span><i class="fb-meta-dot"></i>Rust 纯引擎 · TS 插件</span>
+      <span><i class="fb-meta-dot"></i>9 张核心表 · 双模式轻量鉴权</span>
+      <span><i class="fb-meta-dot"></i>Collabora Online · RustFS</span>
+      <span><i class="fb-meta-dot"></i>本机 GPU MinerU/Docling · 6~9 周</span>
+    </div>
+  </header>
+
+  <!-- Sticky Nav -->
+  <nav class="fb-nav-bar" aria-label="报告章节导航">
+    <div class="fb-tabs" id="fbTabs">
+      <button class="fb-tab is-active" type="button" data-tab="overview">1. 定位与边界</button>
+      <button class="fb-tab" type="button" data-tab="data">2. 数据与鉴权</button>
+      <button class="fb-tab" type="button" data-tab="integrations">3. DSH 与 OpenViking</button>
+      <button class="fb-tab" type="button" data-tab="wopi">4. 协同与解析</button>
+      <button class="fb-tab" type="button" data-tab="deploy">5. 单机部署</button>
+      <button class="fb-tab" type="button" data-tab="roadmap">6. 路线图与终审</button>
+    </div>
+    <button class="fb-mode-btn" type="button" id="toggleAllBtn">全览模式</button>
+  </nav>
+
+  <!-- ==================== 1. OVERVIEW ==================== -->
+  <section class="fb-section is-active" data-section="overview">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 01 · docs/README.md · 01-architecture.md</div>
+      <h2>定位、四方对称架构与定稿决策</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong><code>filebase</code> 与 OpenViking 保持完全对称的<strong>纯引擎定位</strong>——权限归上层控制面，记忆与检索归 OpenViking，<code>filebase</code> 只管<strong>原文件、不可变版本、Collabora 协同、GPU 派生件与轻量审计</strong>。
+    </p>
+
+    <div class="fb-panel">
+      <div class="fb-panel-head">
+        <span class="fb-panel-title">四方对称架构全景</span>
+        <span class="fb-panel-sub">上层控制面统一管权限，对称驱动两个纯引擎</span>
+      </div>
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 398" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="四方对称架构图">
+          <defs>
+            <marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-1, #2563eb)"/>
+            </marker>
+            <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-2, #0d9488)"/>
+            </marker>
+            <marker id="arM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted-foreground, #64748b)"/>
+            </marker>
+          </defs>
+
+          <!-- Top tier: Control Plane + DSH -->
+          <rect x="20" y="14" width="380" height="76" rx="10" fill="var(--card, #f8fafc)" stroke="var(--chart-1, #2563eb)" stroke-width="1.2"/>
+          <text x="210" y="40" text-anchor="middle" font-size="13" font-weight="700" fill="var(--chart-1, #2563eb)">上层控制面（唯一身份与 RBAC 真源）</text>
+          <text x="210" y="62" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">SSO/OIDC · 租户与成员 · 签发短效 Capability JWT · 审计汇聚</text>
+
+          <rect x="440" y="14" width="420" height="76" rx="10" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)" stroke-width="1.2"/>
+          <text x="650" y="40" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground, #171717)">DSH（Web UI Cordis 插件 + Agent Runtime）</text>
+          <text x="650" y="62" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">项目挂载 · @引用 · 预览抽屉 · 归档交付物 · MCP Client</text>
+
+          <!-- Control plane to DSH subtle arrow -->
+          <line x1="400" y1="52" x2="438" y2="52" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" marker-end="url(#arM)"/>
+
+          <!-- Downward connectors -->
+          <line x1="210" y1="90" x2="210" y2="146" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#ar1)"/>
+          <text x="222" y="122" font-size="11" fill="var(--muted-foreground, #64748b)">Trusted 头 / 吊销</text>
+
+          <line x1="505" y1="90" x2="505" y2="146" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#ar1)"/>
+          <text x="516" y="122" font-size="10.5" fill="var(--muted-foreground, #64748b)">JWT / MCP</text>
+
+          <line x1="748" y1="90" x2="748" y2="146" stroke="var(--chart-2, #0d9488)" stroke-width="1.5" marker-start="url(#ar2)" marker-end="url(#ar2)"/>
+          <text x="760" y="122" font-size="11" fill="var(--chart-2, #0d9488)">viking://</text>
+
+          <!-- Middle left: filebase pure engine -->
+          <rect x="20" y="148" width="560" height="196" rx="10" fill="var(--card, #f8fafc)" stroke="var(--chart-1, #2563eb)" stroke-width="1.2"/>
+          <text x="38" y="170" font-size="11.5" font-weight="700" fill="var(--chart-1, #2563eb)">filebase 纯引擎（单机 Docker Compose · 9 张核心表）</text>
+
+          <rect x="38" y="184" width="248" height="58" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="162" y="209" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground, #171717)">filebase-server (Rust)</text>
+          <text x="162" y="229" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">REST · /mcp (rmcp) · /wopi</text>
+
+          <rect x="314" y="184" width="248" height="58" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="438" y="209" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground, #171717)">filebase-worker (Rust)</text>
+          <text x="438" y="229" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">Outbox · GPU 串行 · OV 同步</text>
+          <line x1="286" y1="213" x2="312" y2="213" stroke="var(--muted-foreground, #64748b)" stroke-width="1.3" marker-end="url(#arM)"/>
+
+          <rect x="38" y="266" width="122" height="56" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="99" y="290" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground, #171717)">PostgreSQL 16</text>
+          <text x="99" y="308" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">9 表 · 审计</text>
+
+          <rect x="172" y="266" width="114" height="56" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="229" y="290" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground, #171717)">Redis 7</text>
+          <text x="229" y="308" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">锁 · jti 吊销</text>
+
+          <rect x="314" y="266" width="118" height="56" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="373" y="290" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground, #171717)">RustFS (S3)</text>
+          <text x="373" y="308" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">禁用 MinIO CE</text>
+
+          <rect x="444" y="266" width="118" height="56" rx="7" fill="var(--background, #ffffff)" stroke="var(--chart-2, #0d9488)"/>
+          <text x="503" y="290" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground, #171717)">Collabora / GPU</text>
+          <text x="503" y="308" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">WOPI · MinerU</text>
+
+          <line x1="99" y1="242" x2="99" y2="264" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" marker-end="url(#arM)"/>
+          <line x1="229" y1="242" x2="229" y2="264" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" marker-end="url(#arM)"/>
+          <line x1="373" y1="242" x2="373" y2="264" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" marker-end="url(#arM)"/>
+          <line x1="503" y1="242" x2="503" y2="264" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" marker-end="url(#arM)"/>
+
+          <!-- Right: OpenViking + Out of scope -->
+          <rect x="636" y="148" width="224" height="106" rx="10" fill="var(--card, #f8fafc)" stroke="var(--chart-2, #0d9488)" stroke-width="1.2"/>
+          <text x="748" y="177" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--chart-2, #0d9488)">OpenViking 纯引擎</text>
+          <text x="748" y="201" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">L0 / L1 / L2 · 记忆 · Skills</text>
+          <text x="748" y="222" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--muted-foreground, #64748b)">X-OpenViking-Account</text>
+
+          <line x1="580" y1="213" x2="634" y2="213" stroke="var(--chart-2, #0d9488)" stroke-width="1.5" marker-end="url(#ar2)"/>
+          <text x="607" y="203" text-anchor="middle" font-size="10" fill="var(--chart-2, #0d9488)">单向</text>
+          <text x="607" y="227" text-anchor="middle" font-size="10" fill="var(--chart-2, #0d9488)">同步</text>
+
+          <rect x="636" y="268" width="224" height="76" rx="10" fill="var(--card, #f8fafc)" stroke="var(--chart-5, #dc2626)" stroke-width="1" stroke-dasharray="4 3"/>
+          <text x="654" y="290" font-size="11.5" font-weight="700" fill="var(--chart-5, #dc2626)">filebase 明确不做</text>
+          <text x="654" y="310" font-size="11" fill="var(--foreground, #171717)">✕ 用户登录 / 多租户 RBAC 表</text>
+          <text x="654" y="328" font-size="11" fill="var(--foreground, #171717)">✕ 向量库 / RAG / 对话记忆</text>
+
+          <rect x="20" y="358" width="840" height="28" rx="6" fill="var(--muted, #f1f5f9)"/>
+          <text x="440" y="376" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">大文件流量隔离：浏览器上传 / 音视频播放通过短效 Presigned URL 直连 RustFS，控制面不中转字节流</text>
+        </svg>
+      </div>
+    </div>
+
+    <h3 class="fb-h3">四方职责边界</h3>
+    <div class="fb-table-wrap">
+      <table class="fb-table">
+        <thead><tr><th>能力域</th><th>上层控制面</th><th>DSH</th><th>filebase</th><th>OpenViking</th></tr></thead>
+        <tbody>
+          <tr><td>SSO / 租户 / Project 级 RBAC</td><td><span class="fb-status is-ok">唯一真源</span></td><td class="is-muted">透传会话</td><td class="is-muted">只验签执行</td><td class="is-muted">按租户隔离</td></tr>
+          <tr><td>文件真源、目录树与不可变版本</td><td class="is-muted">仅存项目 ID</td><td class="is-muted">挂载与 @引用</td><td><span class="fb-status is-ok">核心负责</span></td><td class="is-muted">不负责</td></tr>
+          <tr><td>Office 协同与重度 GPU 解析</td><td class="is-muted">不负责</td><td class="is-muted">右侧栏嵌入</td><td><span class="fb-status is-ok">Collabora + GPU</span></td><td class="is-muted">消费干净文本</td></tr>
+          <tr><td>审计记录</td><td class="is-muted">统一汇聚中心</td><td class="is-muted">透传 session</td><td><span class="fb-status is-ok">轻量只追加表</span></td><td class="is-muted">不负责</td></tr>
+          <tr><td>记忆、Skills 与语义检索</td><td class="is-muted">不负责</td><td class="is-muted">运行时调用</td><td><span class="fb-status is-risk">明确不做</span></td><td><span class="fb-status is-ok">核心负责</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 class="fb-h3">已锁定 6 项核心决策（ADR-001 ~ ADR-006）</h3>
+    <div class="fb-rows">
+      <div class="fb-row"><div class="fb-row-key">ADR-001 职责边界</div><div class="fb-row-val">只做纯粹产物存储真源，<strong>严禁引入向量库、RAG 或记忆管理</strong>；全部交由 OpenViking。</div></div>
+      <div class="fb-row"><div class="fb-row-key">ADR-002 权限与审计</div><div class="fb-row-val">上层控制面全权管多租户 RBAC；<code>filebase</code> 保留 <code>tenant_id</code> + Trusted + Capability JWT，外加轻量只追加 <code>audit_events</code> 表并支持推送上层。</div></div>
+      <div class="fb-row"><div class="fb-row-key">ADR-003 控制面技术栈</div><div class="fb-row-val"><strong>Rust</strong>（<code>axum</code> + <code>sqlx</code> + <code>aws-sdk-s3</code> + <code>rmcp</code> + <code>jsonwebtoken</code>，无 OIDC 依赖），镜像 ~20 MB；DSH 插件用 TS。</div></div>
+      <div class="fb-row"><div class="fb-row-key">ADR-004 对象存储</div><div class="fb-row-val">单机新建 Apache 2.0 的 <strong>RustFS</strong>（自带控制台）。<span class="fb-status is-risk" style="margin-left:6px">禁用已归档停更的 MinIO CE</span></div></div>
+      <div class="fb-row"><div class="fb-row-key">ADR-005 在线协同</div><div class="fb-row-val">锁定 <strong>Collabora Online（MPL 2.0）</strong> + 标准 WOPI（原文件不落地浏览器 + 强沙箱水印 + 离线中文字体），不再维护双引擎分支。</div></div>
+      <div class="fb-row"><div class="fb-row-key">ADR-006 GPU 与一致性</div><div class="fb-row-val">本机 ≥16 GB GPU 默认启用 <strong>MinerU + Docling</strong> 并做 <code>gpu_semaphore=1</code> 串行限流；Outbox + 即时 403 + 每日对账防越权。</div></div>
+    </div>
+
+    <details class="fb-details">
+      <summary><span>推荐 Monorepo 目录规划</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <pre class="fb-pre">filebase/
+├── Cargo.toml                    # Rust Workspace (MSRV 1.88+)
+├── crates/
+│   ├── filebase-core/            # 领域模型、Trusted/Capability JWT 验签、审计事件
+│   ├── filebase-storage/         # S3 抽象、租户内去重、Presigned URL
+│   ├── filebase-wopi/            # WOPI 端点、锁状态机、Collabora 配置
+│   ├── filebase-mcp/             # rmcp Streamable HTTP 工具注册
+│   ├── filebase-server/          # axum 主入口：REST / /wopi / /mcp / /internal/revoke
+│   └── filebase-worker/          # Outbox 轮询、GPU 串行解析、OV 同步、审计回调
+├── migrations/0001_init.sql      # 9 张核心表
+├── plugins/dsh-plugin-filebase/  # DSH Cordis 插件 (Host + ./client)
+├── adapters/rendition-runners/   # MinerU / Docling / FFmpeg 调用模板
+└── deploy/                       # docker-compose/ 与 offline/ 离线备份脚本</pre>
+      </div>
+    </details>
+  </section>
+
+  <!-- ==================== 2. DATA & AUTH ==================== -->
+  <section class="fb-section" data-section="data">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 02 · docs/02-data-model-rbac-audit.md</div>
+      <h2>精简 9 张表、双模式轻量鉴权与审计</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong>砍掉 <code>tenants</code>、<code>users</code>、<code>project_members</code>、<code>artifact_acls</code> 四张表后，库表精简至 <strong>9 张核心表</strong>；<code>filebase</code> 不查角色表，只认 <strong>Trusted 网关头</strong> 与 <strong>Capability JWT</strong>。
+    </p>
+
+    <div class="fb-grid-2">
+      <div class="fb-card">
+        <h4>只做隔离，不建用户表</h4>
+        <p>所有业务表以 <code>tenant_id TEXT</code> 作为隔离键，<code>storage_blobs</code> 严格按 <code>(tenant_id, sha256)</code> 租户内去重，严禁跨租户秒传探测。</p>
+      </div>
+      <div class="fb-card">
+        <h4>双向产物血缘追踪</h4>
+        <p>显式区分 <code>user_upload</code> 与 <code>agent_output</code>，绑定 <code>dsh_session_id</code> 与 <code>agent_run_id</code>，方便回溯每次 Agent 交付。</p>
+      </div>
+      <div class="fb-card">
+        <h4>上层裁决，下层验签</h4>
+        <p>服务间走内网 <code>X-Service-Key</code> + Trusted 头；浏览器与 MCP 走短效 Capability JWT，支持 Redis <code>jti</code> 秒级吊销。</p>
+      </div>
+      <div class="fb-card">
+        <h4>轻量只追加 audit_events</h4>
+        <p>按月 Range 分区，应用账号仅授 INSERT/SELECT；同时支持结构化日志或 Webhook Relay 汇聚至上层统一审计中心。</p>
+      </div>
+    </div>
+
+    <div class="fb-panel">
+      <div class="fb-panel-head">
+        <span class="fb-panel-title">3 层 9 表数据模型概览（可直接作为 0001_init.sql）</span>
+        <span class="fb-panel-sub">无外键指向外部用户库 · 全表带 tenant_id</span>
+      </div>
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 176" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="9 张核心表分层图">
+          <rect x="20" y="14" width="840" height="42" rx="8" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)"/>
+          <text x="38" y="40" font-size="12" font-weight="700" fill="var(--chart-1, #2563eb)">项目与产物层 (3)</text>
+          <text x="196" y="40" font-size="12" fill="var(--foreground, #171717)">projects  ·  folders (path_ltree)  ·  artifacts (origin / dsh_session_id / openviking_uri)</text>
+
+          <rect x="20" y="68" width="840" height="42" rx="8" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)"/>
+          <text x="38" y="94" font-size="12" font-weight="700" fill="var(--chart-2, #0d9488)">版本与对象层 (3)</text>
+          <text x="196" y="94" font-size="12" fill="var(--foreground, #171717)">artifact_versions (不可变)  ·  storage_blobs (租户内 SHA-256)  ·  artifact_renditions (派生件)</text>
+
+          <rect x="20" y="122" width="840" height="42" rx="8" fill="var(--card, #f8fafc)" stroke="var(--chart-5, #dc2626)" stroke-width="1"/>
+          <text x="38" y="148" font-size="12" font-weight="700" fill="var(--chart-5, #dc2626)">锁、一致与审计 (3)</text>
+          <text x="196" y="148" font-size="12" fill="var(--foreground, #171717)">wopi_locks (锁持久化)  ·  outbox_events (同步/GPU/回调队列)  ·  audit_events (月分区只追加)</text>
+        </svg>
+      </div>
+    </div>
+
+    <h3 class="fb-h3">双模式轻量鉴权与 7 项原子能力</h3>
+    <div class="fb-rows">
+      <div class="fb-row">
+        <div class="fb-row-key">模式 A · Trusted 头</div>
+        <div class="fb-row-val"><strong>上层控制面后端 → filebase：</strong>携带 <code>X-Service-Key</code> + <code>X-Tenant-Id</code> + <code>X-Actor-Id</code>（反代层必须剥离外部伪造头）。</div>
+      </div>
+      <div class="fb-row">
+        <div class="fb-row-key">模式 B · Capability JWT</div>
+        <div class="fb-row-val"><strong>浏览器 / Collabora / MCP：</strong>上层签发短效 JWT，写明 <code>allowed_projects</code>、<code>caps</code> 与 <code>dlp</code> 策略；踢人调 <code>/internal/tokens/revoke</code> 写入 Redis 黑名单秒级失效。</div>
+      </div>
+    </div>
+
+    <div class="fb-table-wrap">
+      <table class="fb-table">
+        <thead><tr><th>原子能力（<code>caps</code>）</th><th>允许的操作</th></tr></thead>
+        <tbody>
+          <tr><td><code>read</code></td><td class="is-muted">列举项目 / 目录 / 元信息、Agent 分片读取文本与派生件</td></tr>
+          <tr><td><code>preview</code></td><td class="is-muted">获取在线预览凭证与音视频 HTTP Range 播放链接</td></tr>
+          <tr><td><code>download</code></td><td class="is-muted">签发原文件短效下载 URL（受 <code>dlp.allow_download</code> 双重约束）</td></tr>
+          <tr><td><code>upload</code></td><td class="is-muted">申请 RustFS 直传凭证并提交新文件 / 新版本</td></tr>
+          <tr><td><code>wopi_write</code></td><td class="is-muted">通过 Collabora Online 可写打开并保存新不可变版本</td></tr>
+          <tr><td><code>agent_write</code></td><td class="is-muted">通过 MCP 归档 Agent 产出物并记录会话血缘</td></tr>
+          <tr><td><code>delete</code></td><td class="is-muted">软删除 / 恢复文件并写 Outbox 清理 OpenViking</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <details class="fb-details">
+      <summary><span>展开查看 Capability JWT 示例载荷</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-code-head">
+          <span>Ed25519 / HMAC-SHA256 短效令牌（5~30m，WOPI 30~60m）</span>
+          <button class="fb-copy-btn" type="button" data-copy-target="jwtCode">复制 JSON</button>
+        </div>
+        <pre class="fb-pre" id="jwtCode">{
+  "iss": "control-plane",
+  "jti": "tok_01j...",
+  "tenant_id": "t_acme",
+  "actor_id": "u_zhangsan",
+  "actor_display_name": "张三",
+  "dsh_session_id": "sess_abc123",
+  "allowed_projects": ["proj_001"],
+  "caps": ["read", "preview", "upload", "wopi_write", "agent_write"],
+  "dlp": { "allow_download": false, "allow_print": false, "allow_copy": false, "watermark": "张三 | 2026-12-22" },
+  "exp": 1766376000
+}</pre>
+      </div>
+    </details>
+
+    <details class="fb-details">
+      <summary><span>展开查看精简 9 表 PostgreSQL DDL 蓝本</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-code-head">
+          <span>migrations/0001_init.sql（核心节选，完整版见 docs/02-data-model-rbac-audit.md）</span>
+          <button class="fb-copy-btn" type="button" data-copy-target="ddlCode">复制 SQL</button>
+        </div>
+        <pre class="fb-pre" id="ddlCode">CREATE TABLE projects (
+    id                         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id                  TEXT NOT NULL,
+    name                       TEXT NOT NULL,
+    sync_to_openviking_default BOOLEAN NOT NULL DEFAULT false,
+    dlp_defaults               JSONB NOT NULL DEFAULT '{"allow_download":true,"watermark":true}'::jsonb,
+    created_by                 TEXT NOT NULL
+);
+
+CREATE TABLE storage_blobs (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      TEXT NOT NULL,
+    sha256         CHAR(64) NOT NULL,
+    size_bytes     BIGINT NOT NULL CHECK (size_bytes &gt;= 0),
+    s3_key         TEXT NOT NULL,
+    ref_count      INT NOT NULL DEFAULT 0,
+    av_scan_status TEXT NOT NULL DEFAULT 'skipped',
+    UNIQUE (tenant_id, sha256)
+);
+
+CREATE TABLE artifacts (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id          TEXT NOT NULL,
+    project_id         UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL,
+    origin             TEXT NOT NULL CHECK (origin IN ('user_upload','agent_output','imported')),
+    category           TEXT NOT NULL CHECK (category IN ('source','deliverable')),
+    current_version_id UUID,
+    dsh_session_id     TEXT,
+    agent_run_id       TEXT,
+    sync_to_openviking BOOLEAN NOT NULL DEFAULT false,
+    openviking_uri     TEXT,
+    created_by         TEXT NOT NULL,
+    deleted_at         TIMESTAMPTZ
+);
+
+CREATE TABLE audit_events (
+    id             UUID NOT NULL DEFAULT gen_random_uuid(),
+    tenant_id      TEXT NOT NULL,
+    occurred_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_id       TEXT,
+    actor_type     TEXT NOT NULL,
+    action         TEXT NOT NULL,
+    resource_id    TEXT NOT NULL,
+    outcome        TEXT NOT NULL,
+    forwarded_at   TIMESTAMPTZ,
+    PRIMARY KEY (id, occurred_at)
+) PARTITION BY RANGE (occurred_at);</pre>
+      </div>
+    </details>
+  </section>
+
+  <!-- ==================== 3. DSH & OPENVIKING ==================== -->
+  <section class="fb-section" data-section="integrations">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 03 · docs/03-integrations.md 第 1、2 节</div>
+      <h2>DSH 插件体验与 OpenViking 协同</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong>DSH 侧通过 Cordis 插件复刻 <strong>Claude Projects</strong> 挂载与 <code>@</code> 引用体验；上层撤权时，依靠 <strong>jti 即时吊销 + Outbox 异步删除 + 每日对账</strong> 三道防线杜绝越权召回。
+    </p>
+
+    <div class="fb-panel">
+      <div class="fb-panel-head">
+        <span class="fb-panel-title">DSH 三栏交互布局示意</span>
+        <span class="fb-panel-sub">Host half + ./client Browser half</span>
+      </div>
+      <div class="fb-mock-window">
+        <div class="fb-mock-col">
+          <div class="fb-mock-label">左侧 · 项目资料库</div>
+          <div class="fb-mock-line is-active">Q4 财报合规审查</div>
+          <div class="fb-mock-line">2026财报.pdf</div>
+          <div class="fb-mock-line">风险清单.xlsx</div>
+          <div class="fb-mock-line">评审录屏.mp4</div>
+          <div class="fb-mock-line">交付-审计报告.md</div>
+        </div>
+        <div class="fb-mock-col">
+          <div class="fb-mock-label">中间 · 对话与产物归档</div>
+          <div class="fb-mock-line is-active">已挂载项目：Q4 财报合规审查</div>
+          <div class="fb-mock-line">对比 <strong>@2026财报.pdf</strong> 与 <strong>@风险清单.xlsx</strong>…</div>
+          <div class="fb-mock-line">Agent 输出 → <strong>一键归档为项目交付物</strong></div>
+          <div class="fb-mock-input">输入 @ 引用已挂载项目内文件或派生件…</div>
+        </div>
+        <div class="fb-mock-col">
+          <div class="fb-mock-label">右侧 · 预览与协同抽屉</div>
+          <div class="fb-mock-line is-active">风险清单.xlsx · v4</div>
+          <div class="fb-mock-line">Collabora 安全 iframe</div>
+          <div class="fb-mock-line">水印 + 禁导出/打印</div>
+          <div class="fb-mock-line">PDF 双栏 / 音视频字幕</div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="fb-h3">双仓协同核心流程</h3>
+    <div class="fb-seg" id="seqSwitch">
+      <button class="fb-seg-btn is-active" type="button" data-seq="sync">① 上传与 GPU 派生同步</button>
+      <button class="fb-seg-btn" type="button" data-seq="revoke">② 上层撤权防越权闭环</button>
+    </div>
+
+    <div class="fb-panel fb-seq-panel is-active" data-seq-panel="sync">
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 236" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="上传同步流程">
+          <defs>
+            <marker id="sq1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-1, #2563eb)"/>
+            </marker>
+            <marker id="sq2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-2, #0d9488)"/>
+            </marker>
+          </defs>
+          <g font-size="12" font-weight="600" text-anchor="middle" fill="var(--foreground, #171717)">
+            <rect x="20" y="10" width="110" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="75" y="31">DSH Web</text>
+            <rect x="190" y="10" width="130" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="255" y="31">filebase-server</text>
+            <rect x="380" y="10" width="104" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="432" y="31">RustFS</text>
+            <rect x="544" y="10" width="132" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="610" y="31">Worker / GPU</text>
+            <rect x="736" y="10" width="124" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--chart-2, #0d9488)"/><text x="798" y="31">OpenViking</text>
+          </g>
+          <g stroke="var(--border, #e5e7eb)" stroke-dasharray="4 4">
+            <line x1="75" y1="42" x2="75" y2="222"/><line x1="255" y1="42" x2="255" y2="222"/><line x1="432" y1="42" x2="432" y2="222"/>
+            <line x1="610" y1="42" x2="610" y2="222"/><line x1="798" y1="42" x2="798" y2="222"/>
+          </g>
+          <g font-size="11.5" fill="var(--foreground, #171717)">
+            <line x1="75" y1="74" x2="253" y2="74" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#sq1)"/>
+            <text x="164" y="66" text-anchor="middle">1. 验签 Capability JWT 发上传 URL</text>
+            <line x1="75" y1="112" x2="430" y2="112" stroke="var(--chart-1, #2563eb)" stroke-width="1.7" marker-end="url(#sq1)"/>
+            <text x="252" y="104" text-anchor="middle" font-weight="600">2. 浏览器直传原文件至 RustFS（零中转）</text>
+            <line x1="255" y1="150" x2="608" y2="150" stroke="var(--chart-2, #0d9488)" stroke-width="1.5" marker-end="url(#sq2)"/>
+            <text x="432" y="142" text-anchor="middle">3. Outbox → GPU 串行产 MD / 字幕</text>
+            <line x1="610" y1="192" x2="796" y2="192" stroke="var(--chart-2, #0d9488)" stroke-width="1.7" marker-end="url(#sq2)"/>
+            <text x="703" y="184" text-anchor="middle" font-weight="600" fill="var(--chart-2, #0d9488)">4. 推送干净文本 (trusted)</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="fb-panel fb-seq-panel" data-seq-panel="revoke">
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 236" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="撤权防越权流程">
+          <defs>
+            <marker id="rvR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-5, #dc2626)"/>
+            </marker>
+            <marker id="rvG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-2, #0d9488)"/>
+            </marker>
+          </defs>
+          <g font-size="12" font-weight="600" text-anchor="middle" fill="var(--foreground, #171717)">
+            <rect x="20" y="10" width="120" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="80" y="31">上层控制面</text>
+            <rect x="200" y="10" width="136" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="268" y="31">filebase-server</text>
+            <rect x="396" y="10" width="116" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--chart-5, #dc2626)"/><text x="454" y="31">旧 DSH 会话</text>
+            <rect x="572" y="10" width="104" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/><text x="624" y="31">Worker</text>
+            <rect x="736" y="10" width="124" height="32" rx="6" fill="var(--background, #ffffff)" stroke="var(--chart-2, #0d9488)"/><text x="798" y="31">OpenViking</text>
+          </g>
+          <g stroke="var(--border, #e5e7eb)" stroke-dasharray="4 4">
+            <line x1="80" y1="42" x2="80" y2="222"/><line x1="268" y1="42" x2="268" y2="222"/><line x1="454" y1="42" x2="454" y2="222"/>
+            <line x1="624" y1="42" x2="624" y2="222"/><line x1="798" y1="42" x2="798" y2="222"/>
+          </g>
+          <g font-size="11.5" fill="var(--foreground, #171717)">
+            <line x1="80" y1="74" x2="266" y2="74" stroke="var(--chart-5, #dc2626)" stroke-width="1.5" marker-end="url(#rvR)"/>
+            <text x="173" y="66" text-anchor="middle">1. 调 revoke / 软删 + 吊销 jti</text>
+            <line x1="454" y1="114" x2="270" y2="114" stroke="var(--chart-5, #dc2626)" stroke-width="1.6" marker-end="url(#rvR)"/>
+            <text x="362" y="106" text-anchor="middle" font-weight="600" fill="var(--chart-5, #dc2626)">2. 防线1：即时返回 401/403</text>
+            <line x1="624" y1="156" x2="796" y2="156" stroke="var(--chart-2, #0d9488)" stroke-width="1.6" marker-end="url(#rvG)"/>
+            <text x="710" y="148" text-anchor="middle" font-weight="600" fill="var(--chart-2, #0d9488)">3. 防线2：异步删 URI</text>
+            <rect x="572" y="182" width="286" height="30" rx="6" fill="var(--muted, #f1f5f9)"/>
+            <text x="715" y="201" text-anchor="middle" font-size="11" font-weight="600" fill="var(--foreground, #171717)">4. 防线3：每日对账清理孤儿索引</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <p class="fb-takeaway is-note">
+      <strong>联调前版本核对：</strong>DSH 内部 UI Slot 名称（<code>sidebar.panellist</code> 等）与 OpenViking 删除 HTTP 路由、<code>trusted</code> 头配置将在 M1/M2 联调前与实际部署版本核对。
+    </p>
+
+    <details class="fb-details">
+      <summary><span>Rust <code>rmcp</code> Streamable HTTP 工具清单（7 个工具）</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-table-wrap">
+          <table class="fb-table">
+            <thead><tr><th>工具名</th><th>所需 <code>cap</code></th><th>作用与约束</th></tr></thead>
+            <tbody>
+              <tr><td><code>filebase_project_list</code></td><td><code>read</code></td><td class="is-muted">列出 <code>allowed_projects</code> 内的项目与同步状态</td></tr>
+              <tr><td><code>filebase_artifact_list</code></td><td><code>read</code></td><td class="is-muted">按目录、类型与来源分页列出文件与派生件</td></tr>
+              <tr><td><code>filebase_artifact_metadata</code></td><td><code>read</code></td><td class="is-muted">读取元信息、DLP 与 OpenViking 同步状态</td></tr>
+              <tr><td><code>filebase_artifact_read_text</code></td><td><code>read</code></td><td class="is-muted">优先读派生 Markdown/字幕，默认分片 ≤ 64 KiB</td></tr>
+              <tr><td><code>filebase_artifact_download_url</code></td><td><code>download</code></td><td class="is-muted">≤ 300s 预签名链接（禁下载策略硬阻断）</td></tr>
+              <tr><td><code>filebase_artifact_save_output</code></td><td><code>agent_write</code></td><td class="is-muted">归档 Agent 产物为不可变版本并记血缘</td></tr>
+              <tr><td><code>filebase_artifact_request_rendition</code></td><td><code>read</code></td><td class="is-muted">异步入队触发 OCR / 转写 / PDF 预览</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details class="fb-details">
+      <summary><span>cordis.patch.yml 挂载配置示例</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-code-head">
+          <span>$DSH_HOME/profiles/web/cordis.patch.yml</span>
+          <button class="fb-copy-btn" type="button" data-copy-target="cordisCode">复制 YAML</button>
+        </div>
+        <pre class="fb-pre" id="cordisCode">- insert:
+    - id: filebase
+      name: "@org/dsh-plugin-filebase"
+      config:
+        baseUrl: https://filebase.internal.company.com
+        mcpEndpoint: https://filebase.internal.company.com/mcp
+        tokenProvider: control-plane-session
+
+- id: mcp-filebase
+  name: "@deepseek-ai/dsh-mcp-client"
+  config:
+    transport: streamable-http
+    url: https://filebase.internal.company.com/mcp
+    headers:
+      Authorization: !!js "Bearer " + process.env.DSH_SESSION_FILEBASE_TOKEN</pre>
+      </div>
+    </details>
+  </section>
+
+  <!-- ==================== 4. COLLABORA & GPU ==================== -->
+  <section class="fb-section" data-section="wopi">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 04 · docs/03-integrations.md 第 3 节</div>
+      <h2>Collabora Online（WOPI）与本机 GPU 解析</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong>锁定 <strong>Collabora Online（MPL 2.0）</strong> 为唯一 Office 协同编辑引擎（原文件不落地浏览器 + 强沙箱水印）；本机 ≥16 GB GPU 默认跑 <strong>MinerU + Docling</strong> 并用 <code>gpu_semaphore = 1</code> 串行防 OOM。
+    </p>
+
+    <div class="fb-grid-2">
+      <div class="fb-card">
+        <h4>Collabora Online（已锁定）</h4>
+        <p>MPL 2.0 协议；纯服务端渲染仅推瓦片帧，原始 Office 文件绝不进入浏览器；内置 chroot + Seccomp-bpf 沙箱，单实例天然无房间分裂。</p>
+      </div>
+      <div class="fb-card">
+        <h4>单卡 16 GB 显存并发保护</h4>
+        <p>Worker 全局信号量 <code>gpu_semaphore = 1</code>，让 MinerU（OCR/公式/表格）与 Docling（Whisper ASR）串行排队，容器不可用时自动降级 <code>skipped</code>。</p>
+      </div>
+    </div>
+
+    <div class="fb-panel">
+      <div class="fb-panel-head">
+        <span class="fb-panel-title">WOPI 分布式锁与不可变版本流转</span>
+        <span class="fb-panel-sub">Redis 30m 热锁 + PostgreSQL wopi_locks 双写兜底</span>
+      </div>
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 176" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="WOPI 锁与版本流转图">
+          <defs>
+            <marker id="wp1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-1, #2563eb)"/>
+            </marker>
+            <marker id="wpR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-5, #dc2626)"/>
+            </marker>
+          </defs>
+          <rect x="28" y="42" width="150" height="52" rx="26" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)" stroke-width="1.4"/>
+          <text x="103" y="65" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground, #171717)">Unlocked</text>
+          <text x="103" y="82" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">未锁定 / 到期</text>
+
+          <rect x="282" y="42" width="186" height="52" rx="10" fill="var(--background, #ffffff)" stroke="var(--chart-1, #2563eb)" stroke-width="1.5"/>
+          <text x="375" y="65" text-anchor="middle" font-size="13" font-weight="700" fill="var(--chart-1, #2563eb)">Locked (TTL 30m)</text>
+          <text x="375" y="82" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">可 REFRESH / Relock</text>
+
+          <rect x="572" y="42" width="276" height="52" rx="10" fill="var(--background, #ffffff)" stroke="var(--chart-2, #0d9488)" stroke-width="1.5"/>
+          <text x="710" y="65" text-anchor="middle" font-size="13" font-weight="700" fill="var(--chart-2, #0d9488)">Saving (PutFile)</text>
+          <text x="710" y="82" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">新增版本 + audit_events + Outbox</text>
+
+          <rect x="572" y="118" width="276" height="44" rx="10" fill="var(--background, #ffffff)" stroke="var(--chart-5, #dc2626)" stroke-width="1.2"/>
+          <text x="710" y="145" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-5, #dc2626)">409 Conflict · 回传当前 X-WOPI-Lock</text>
+
+          <line x1="178" y1="60" x2="280" y2="60" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#wp1)"/>
+          <text x="229" y="52" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">LOCK</text>
+          <line x1="282" y1="78" x2="180" y2="78" stroke="var(--chart-1, #2563eb)" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#wp1)"/>
+          <text x="229" y="96" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">UNLOCK</text>
+
+          <line x1="468" y1="68" x2="570" y2="68" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#wp1)"/>
+          <text x="519" y="59" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #64748b)">PUT (匹配)</text>
+
+          <path d="M 375 94 L 375 140 L 570 140" fill="none" stroke="var(--chart-5, #dc2626)" stroke-width="1.4" marker-end="url(#wpR)"/>
+          <text x="472" y="132" text-anchor="middle" font-size="11" fill="var(--chart-5, #dc2626)">锁冲突或失效</text>
+        </svg>
+      </div>
+    </div>
+
+    <h3 class="fb-h3">全格式预览矩阵</h3>
+    <div class="fb-seg" id="fmtFilter">
+      <button class="fb-seg-btn is-active" type="button" data-fmt="all">全部格式</button>
+      <button class="fb-seg-btn" type="button" data-fmt="text">文本与代码</button>
+      <button class="fb-seg-btn" type="button" data-fmt="pdf">PDF 与重度扫描</button>
+      <button class="fb-seg-btn" type="button" data-fmt="office">Office 协同</button>
+      <button class="fb-seg-btn" type="button" data-fmt="media">图片与音视频</button>
+    </div>
+    <div class="fb-table-wrap">
+      <table class="fb-table" id="fmtTable">
+        <thead><tr><th>格式类别</th><th>预览方式</th><th>派生件引擎</th><th>DLP 控制</th></tr></thead>
+        <tbody>
+          <tr data-cat="text"><td>Markdown / 代码 / JSON</td><td>Shiki / CodeMirror 原生渲染</td><td class="is-muted">直接复用原文件</td><td class="is-muted">禁导出按钮、水印</td></tr>
+          <tr data-cat="pdf"><td>普通与重度扫描 PDF</td><td>PDF.js 原件 + 双栏切 Markdown</td><td class="is-muted"><strong>本机 GPU MinerU / Docling</strong></td><td class="is-muted">派生件继承原件策略</td></tr>
+          <tr data-cat="office"><td>Word / PPT / Excel / ODT</td><td>Collabora Online iframe（WOPI）</td><td class="is-muted">可选 PDF 预览</td><td class="is-muted">服务端禁导出/打印/复制</td></tr>
+          <tr data-cat="media"><td>图片（PNG/JPG/WebP/SVG）</td><td>安全渲染（SVG 净化防 XSS）</td><td class="is-muted">可选 <code>ffmpeg-runner</code> 缩略图</td><td class="is-muted">水印图 / Canvas</td></tr>
+          <tr data-cat="media"><td>音频 / 视频</td><td>HTML5 <strong>HTTP Range 流</strong> + 字幕跳转</td><td class="is-muted"><strong>Docling Whisper ASR</strong> + 可选转码</td><td class="is-muted">短效签名 + 动态水印</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <details class="fb-details">
+      <summary><span>9 个标准 WOPI 端点与离线中文字体说明</span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <p style="margin:0 0 10px 0;font-size:13.5px;color:var(--fb-muted)">WOPI 端点：<code>CheckFileInfo</code>、<code>GetFile</code>、<code>Lock</code>、<code>GetLock</code>、<code>RefreshLock</code>、<code>Unlock</code>、<code>UnlockAndRelock</code>、<code>PutFile</code>、<code>PutRelativeFile</code>。</p>
+        <p style="margin:0;font-size:13.5px;color:var(--fb-muted)">Collabora 必须挂载开源中文字体（Noto Sans CJK / 思源宋体 / 文泉驿）至 <code>/usr/share/fonts/custom/</code>，防中文文档变方块乱码。</p>
+      </div>
+    </details>
+  </section>
+
+  <!-- ==================== 5. SINGLE-HOST DEPLOYMENT ==================== -->
+  <section class="fb-section" data-section="deploy">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 05 · docs/04-deployment-ha-roadmap.md 第 1、2 节</div>
+      <h2>单机部署（1 反代 + 6 核心 + 2 GPU 解析）</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong>所有容器统一由一份 <code>docker-compose.yml</code> 一键拉起（新建 PG 16、Redis 7、RustFS、Collabora，并默认启用本机 GPU <strong>MinerU + Docling</strong>）；转码与杀毒保留为可选 Profile。
+    </p>
+
+    <div class="fb-panel">
+      <div class="fb-panel-head">
+        <span class="fb-panel-title">单机 Docker Compose 部署拓扑</span>
+        <span class="fb-panel-sub">宿主机仅开放 443 端口 · Collabora 禁外网隔离</span>
+      </div>
+      <div class="fb-svg-wrap">
+        <svg viewBox="0 0 880 342" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="单机 Docker Compose 部署拓扑">
+          <defs>
+            <marker id="dh1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-1, #2563eb)"/>
+            </marker>
+            <marker id="dh2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--chart-2, #0d9488)"/>
+            </marker>
+            <marker id="dhM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted-foreground, #64748b)"/>
+            </marker>
+          </defs>
+
+          <rect x="20" y="14" width="560" height="50" rx="8" fill="var(--card, #f8fafc)" stroke="var(--chart-1, #2563eb)" stroke-width="1.3"/>
+          <text x="300" y="36" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--chart-1, #2563eb)">Caddy / Nginx（唯一入口 · 443 HTTPS）</text>
+          <text x="300" y="53" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">按路径转发：/api · /mcp · /wopi · /cool · /s3（剥离外部伪造 Trusted 头）</text>
+
+          <rect x="636" y="14" width="224" height="50" rx="8" fill="var(--card, #f8fafc)" stroke="var(--chart-2, #0d9488)" stroke-width="1.2"/>
+          <text x="748" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-2, #0d9488)">既有 OpenViking 服务</text>
+          <text x="748" y="53" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">仅允许后台 worker 内网访问</text>
+
+          <line x1="300" y1="64" x2="300" y2="88" stroke="var(--chart-1, #2563eb)" stroke-width="1.5" marker-end="url(#dh1)"/>
+
+          <rect x="20" y="90" width="560" height="236" rx="10" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)" stroke-width="1.2"/>
+          <text x="38" y="112" font-size="11.5" font-weight="700" fill="var(--foreground, #171717)">单机必启：核心 6 容器（Docker 私有网桥）</text>
+
+          <rect x="38" y="124" width="166" height="54" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="121" y="147" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">filebase-server</text>
+          <text x="121" y="165" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">验签 / 目录 / MCP</text>
+
+          <rect x="217" y="124" width="166" height="54" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="300" y="147" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">filebase-worker</text>
+          <text x="300" y="165" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">Outbox / GPU 调度</text>
+
+          <rect x="396" y="124" width="166" height="54" rx="7" fill="var(--background, #ffffff)" stroke="var(--border, #e5e7eb)"/>
+          <text x="479" y="147" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">Collabora Online</text>
+          <text x="479" y="165" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">单实例 · 禁外网</text>
+
+          <rect x="38" y="192" width="166" height="54" rx="7" fill="var(--muted, #f1f5f9)" stroke="var(--border, #e5e7eb)"/>
+          <text x="121" y="215" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">PostgreSQL 16</text>
+          <text x="121" y="233" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">9 表 · 分区审计</text>
+
+          <rect x="217" y="192" width="166" height="54" rx="7" fill="var(--muted, #f1f5f9)" stroke="var(--border, #e5e7eb)"/>
+          <text x="300" y="215" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">Redis 7</text>
+          <text x="300" y="233" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">写锁 · jti 吊销</text>
+
+          <rect x="396" y="192" width="166" height="54" rx="7" fill="var(--muted, #f1f5f9)" stroke="var(--chart-2, #0d9488)" stroke-width="1.1"/>
+          <text x="479" y="215" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground, #171717)">RustFS (S3)</text>
+          <text x="479" y="233" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">禁用 MinIO CE</text>
+
+          <!-- GPU bar inside host -->
+          <rect x="38" y="260" width="524" height="50" rx="7" fill="var(--background, #ffffff)" stroke="var(--chart-1, #2563eb)" stroke-width="1.1"/>
+          <text x="300" y="282" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1, #2563eb)">默认启用本机 GPU 解析（≥16 GB 显卡 · gpu_semaphore=1 串行）</text>
+          <text x="300" y="299" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">mineru-runner（扫描 PDF/公式/表格）  ·  docling-runner（Office/Whisper ASR）</text>
+
+          <!-- Right column -->
+          <rect x="636" y="90" width="224" height="122" rx="10" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)" stroke-dasharray="4 3"/>
+          <text x="654" y="114" font-size="11.5" font-weight="700" fill="var(--muted-foreground, #64748b)">按需选配 Profiles</text>
+          <text x="654" y="144" font-size="11.5" fill="var(--foreground, #171717)">• ffmpeg-runner（转码/缩略图）</text>
+          <text x="654" y="172" font-size="11.5" fill="var(--foreground, #171717)">• ClamAV（上传病毒扫描）</text>
+
+          <rect x="636" y="230" width="224" height="96" rx="10" fill="var(--card, #f8fafc)" stroke="var(--border, #e5e7eb)"/>
+          <text x="654" y="256" font-size="11.5" font-weight="700" fill="var(--foreground, #171717)">定时备份去向</text>
+          <text x="654" y="278" font-size="11" fill="var(--muted-foreground, #64748b)">外挂盘 / 公司 NAS / 异机</text>
+          <text x="654" y="298" font-size="10.5" fill="var(--muted-foreground, #64748b)">每日 pg_dump + rsync 文件卷</text>
+
+          <path d="M 580 151 L 610 151 L 610 39 L 634 39" fill="none" stroke="var(--chart-2, #0d9488)" stroke-width="1.4" marker-end="url(#dh2)"/>
+          <line x1="580" y1="151" x2="634" y2="151" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#dhM)"/>
+          <line x1="580" y1="278" x2="634" y2="278" stroke="var(--muted-foreground, #64748b)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#dhM)"/>
+        </svg>
+      </div>
+    </div>
+
+    <h3 class="fb-h3">容器资源与离线 4+1 件套</h3>
+    <div class="fb-table-wrap">
+      <table class="fb-table">
+        <thead><tr><th>容器</th><th>状态</th><th>核心职责</th><th>参考内存 / 显存</th></tr></thead>
+        <tbody>
+          <tr><td><code>caddy</code> / <code>nginx</code></td><td><span class="fb-status is-ok">入口</span></td><td class="is-muted">唯一 443 HTTPS 大门，剥离伪造头</td><td>64 MB</td></tr>
+          <tr><td><code>filebase-server</code> / <code>worker</code></td><td><span class="fb-status is-ok">必启</span></td><td class="is-muted">Rust 控制面 API/MCP/WOPI 与异步编排</td><td>各 128 MB</td></tr>
+          <tr><td><code>postgres:16</code> / <code>redis:7</code> / <code>rustfs</code></td><td><span class="fb-status is-ok">必启</span></td><td class="is-muted">新建容器：9 表 DB、热锁黑名单、S3 文件仓库</td><td>约 2.5~3.5 GB</td></tr>
+          <tr><td><code>collabora/code</code></td><td><span class="fb-status is-ok">必启</span></td><td class="is-muted">Office 在线协同编辑（挂载中文字体）</td><td>2~4 GB</td></tr>
+          <tr><td><code>mineru</code> / <code>docling</code></td><td><span class="fb-status is-ok">GPU 必启</span></td><td class="is-muted">重度 PDF OCR/公式表格、音视频 Whisper ASR</td><td>≥16 GB 显卡串行</td></tr>
+          <tr><td><code>ffmpeg-runner</code> / <code>clamav</code></td><td><span class="fb-status is-none">选配</span></td><td class="is-muted"><code>--profile media</code> / <code>--profile av</code></td><td class="is-muted">按需开启</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="fb-rows">
+      <div class="fb-row"><div class="fb-row-key">离线交付 4+1 件套</div><div class="fb-row-val">① <code>docker-compose.yml</code> 与脚本；② <code>docker save</code> 镜像包；③ <strong>Collabora 离线中文字体包</strong>；④ DSH 插件 <code>.tgz</code>；⑤ <strong>MinerU/Docling 离线模型权重目录</strong>。</div></div>
+      <div class="fb-row"><div class="fb-row-key">定时备份与演练</div><div class="fb-row-val">每天 <code>pg_dump -Fc</code> + <code>rsync</code> RustFS 数据卷至外挂盘/NAS；每月导出旧 <code>audit_events</code> 分区存档；上线前实测一次清空还原。</div></div>
+      <div class="fb-row"><div class="fb-row-key">宿主机推荐配置</div><div class="fb-row-val"><strong>8 核+ CPU / 32 GB 内存 / ≥500 GB SSD / ≥16 GB NVIDIA GPU</strong>（安装驱动与 NVIDIA Container Toolkit）。</div></div>
+    </div>
+  </section>
+
+  <!-- ==================== 6. ROADMAP & SIGN-OFF ==================== -->
+  <section class="fb-section" data-section="roadmap">
+    <div class="fb-sec-head">
+      <div class="fb-sec-kicker">CHAPTER 06 · docs/04-deployment-ha-roadmap.md 第 3、4 节</div>
+      <h2>路线图（6~9 周）、风险与终审确认</h2>
+    </div>
+
+    <p class="fb-takeaway">
+      <strong>核心结论：</strong>移除自建 RBAC、ONLYOFFICE 与 K8s 后，2~3 人并行约 <strong>6~9 周</strong>即可完成 M0→M4。下面 6 项核心决策已全部锁定，仅需补充 3 个环境参数即可直接启动 M0。
+    </p>
+
+    <h3 class="fb-h3">阶段规划（M0 → M4）</h3>
+    <details class="fb-details">
+      <summary><span class="fb-ms-sum-left"><span class="fb-ms-week">第 1 周</span><strong>M0 · 脚手架与单机栈</strong><span class="fb-ms-goal">Monorepo · 9 表迁移 · Compose 骨架</span></span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-ms-track"><div class="fb-ms-fill" style="left:0%;width:12%;"></div></div>
+        <div class="fb-ms-grid">
+          <div><strong>交付物</strong><ul><li>Cargo / pnpm Monorepo</li><li><code>0001_init.sql</code>（9 表）</li><li><code>docker-compose.yml</code> 与 CI</li></ul></div>
+          <div><strong>验收标准</strong><ul><li>一条命令拉起核心容器</li><li><code>cargo check</code> / <code>pnpm build</code> 绿灯</li><li>空库幂等迁移成功</li></ul></div>
+        </div>
+      </div>
+    </details>
+    <details class="fb-details">
+      <summary><span class="fb-ms-sum-left"><span class="fb-ms-week">第 2~3 周</span><strong>M1 · 纯引擎核心 + DSH MVP</strong><span class="fb-ms-goal">直传 · 验签 · 挂载与 @引用</span></span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-ms-track"><div class="fb-ms-fill" style="left:12%;width:24%;"></div></div>
+        <div class="fb-ms-grid">
+          <div><strong>交付物</strong><ul><li>项目/文件/版本 API 与 RustFS 直传</li><li>Trusted / Capability JWT 验签与 <code>audit_events</code></li><li><code>rmcp</code> 工具与 DSH 基础 UI</li></ul></div>
+          <div><strong>验收标准</strong><ul><li>100 MB 上传 API 内存增长 &lt;10 MB</li><li>越界 JWT 全拦截并写审计</li><li>挂载、<code>@</code> 引用与归档跑通</li></ul></div>
+        </div>
+      </div>
+    </details>
+    <details class="fb-details">
+      <summary><span class="fb-ms-sum-left"><span class="fb-ms-week">第 4~5 周</span><strong>M2 · Collabora WOPI + OpenViking</strong><span class="fb-ms-goal">协同编辑与三道防越权闭环</span></span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-ms-track"><div class="fb-ms-fill" style="left:36%;width:24%;"></div></div>
+        <div class="fb-ms-grid">
+          <div><strong>交付物</strong><ul><li><code>filebase-wopi</code> 与锁状态机</li><li>Collabora（中文字体 + 水印 DLP）</li><li><code>jti</code> 吊销、Outbox 清理与每日对账</li></ul></div>
+          <div><strong>验收标准</strong><ul><li>双用户锁互斥与新版本审计</li><li>禁下载无原 Office 字节落地</li><li>撤权 &lt;1s 拦截，&lt;60s 清理 0 残留</li></ul></div>
+        </div>
+      </div>
+    </details>
+    <details class="fb-details">
+      <summary><span class="fb-ms-sum-left"><span class="fb-ms-week">第 6~7 周</span><strong>M3 · 本机 GPU 解析与音视频</strong><span class="fb-ms-goal">MinerU + Docling 串行限流</span></span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-ms-track"><div class="fb-ms-fill" style="left:60%;width:20%;"></div></div>
+        <div class="fb-ms-grid">
+          <div><strong>交付物</strong><ul><li><code>RenditionRunner</code> + <code>gpu_semaphore=1</code></li><li>MinerU / Docling 联调</li><li>双栏 MD 预览与字幕联动</li></ul></div>
+          <div><strong>验收标准</strong><ul><li>并发提交扫描 PDF 与音视频不爆显存</li><li>500 MB 视频 Range 秒开</li><li>GPU 不可用降级 <code>skipped</code></li></ul></div>
+        </div>
+      </div>
+    </details>
+    <details class="fb-details">
+      <summary><span class="fb-ms-sum-left"><span class="fb-ms-week">第 8~9 周</span><strong>M4 · 单机加固、离线包与备份演练</strong><span class="fb-ms-goal">达到单机生产交付标准</span></span><span class="fb-sum-right"><span class="fb-sum-caret"></span></span></summary>
+      <div class="fb-details-body">
+        <div class="fb-ms-track"><div class="fb-ms-fill" style="left:80%;width:20%;"></div></div>
+        <div class="fb-ms-grid">
+          <div><strong>交付物</strong><ul><li>离线包（镜像 + 字体 + 模型权重）</li><li>隔离网桥与定时备份还原脚本</li><li>压测与重启恢复验证</li></ul></div>
+          <div><strong>验收标准</strong><ul><li>断网 <code>docker load</code> 中文无乱码</li><li>完成一次完整清空还原演练</li><li>重启后锁与审计不丢失</li></ul></div>
+        </div>
+      </div>
+    </details>
+
+    <h3 class="fb-h3">核心风险与缓解</h3>
+    <div class="fb-table-wrap">
+      <table class="fb-table">
+        <thead><tr><th>风险项</th><th>等级</th><th>缓解措施</th></tr></thead>
+        <tbody>
+          <tr><td>单卡 16 GB GPU 显存争抢 OOM</td><td><span class="fb-status is-risk">高</span></td><td class="is-muted">Worker 内置 <code>gpu_semaphore=1</code> 串行 + 故障降级 <code>skipped</code></td></tr>
+          <tr><td>OpenViking 删除接口 / <code>trusted</code> 头差异</td><td><span class="fb-status is-risk">高</span></td><td class="is-muted">抽象 <code>OpenVikingClient</code>，M2 前实测契约</td></tr>
+          <tr><td>Prompt Injection 诱导跨项目越权</td><td><span class="fb-status is-risk">高</span></td><td class="is-muted">Capability JWT 绑定 <code>allowed_projects</code> 与 <code>dlp</code></td></tr>
+          <tr><td>单机硬盘故障或误删数据</td><td><span class="fb-status is-risk">高</span></td><td class="is-muted">定时 <code>pg_dump</code> + RustFS 卷异机/NAS 备份并演练</td></tr>
+          <tr><td>DSH 内部 Slot / Store API 变动</td><td><span class="fb-status is-warn">中</span></td><td class="is-muted">薄适配层隔离，M0/M1 前锁定版本</td></tr>
+          <tr><td>Collabora 中文字体缺失乱码</td><td><span class="fb-status is-warn">中</span></td><td class="is-muted">交付包强制挂载开源 CJK 字体</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="fb-grid-2">
+      <div class="fb-card">
+        <h4 style="margin-bottom:12px;">已锁定 6 项核心决策</h4>
+        <ul class="fb-lock-list">
+          <li><span class="fb-lock-check">✓</span><span><strong>纯引擎定位：</strong>上层管 RBAC，下层只验签 + <code>tenant_id</code></span></li>
+          <li><span class="fb-lock-check">✓</span><span><strong>轻量审计：</strong>保留只追加 <code>audit_events</code> + 推送上层</span></li>
+          <li><span class="fb-lock-check">✓</span><span><strong>协同编辑：</strong>锁定 Collabora Online（MPL 2.0）</span></li>
+          <li><span class="fb-lock-check">✓</span><span><strong>本机 GPU：</strong>≥16 GB 直接启用 MinerU + Docling</span></li>
+          <li><span class="fb-lock-check">✓</span><span><strong>全新容器：</strong>Compose 一键拉起 PG / Redis / RustFS / Collabora</span></li>
+          <li><span class="fb-lock-check">✓</span><span><strong>单机极简：</strong>禁 MinIO CE，不引入 K8s / NATS / 向量库</span></li>
+        </ul>
+      </div>
+      <div class="fb-card">
+        <h4 style="margin-bottom:12px;">启动 M0 前仅需补充 3 个参数</h4>
+        <ul class="fb-lock-list">
+          <li><span style="color:var(--fb-accent);font-weight:700;">1.</span><span><strong>DSH / OpenViking 目标版本：</strong>实际部署的分支或版本号</span></li>
+          <li><span style="color:var(--fb-accent);font-weight:700;">2.</span><span><strong>备份存放路径：</strong>外挂盘、公司 NAS 还是内网另一台机器</span></li>
+          <li><span style="color:var(--fb-accent);font-weight:700;">3.</span><span><strong>默认业务阈值：</strong>单文件上限、软删保留期、审计年限</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer class="fb-footer">
+    <span>Filebase 架构规划最终定稿 · 单机纯引擎版（详见仓库 docs/）</span>
+    <span>离线自包含 · 自动跟随深浅主题</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById('fbRoot');
+  var tabs = document.querySelectorAll('#fbTabs .fb-tab');
+  var sections = document.querySelectorAll('.fb-section');
+  var toggleAllBtn = document.getElementById('toggleAllBtn');
+  var isAll = false;
+
+  function setTab(name) {
+    if (isAll) {
+      isAll = false;
+      root.classList.remove('is-all-view');
+      toggleAllBtn.textContent = '全览模式';
+    }
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle('is-active', tabs[i].getAttribute('data-tab') === name);
+    }
+    for (var j = 0; j < sections.length; j++) {
+      sections[j].classList.toggle('is-active', sections[j].getAttribute('data-section') === name);
+    }
+  }
+
+  for (var i = 0; i < tabs.length; i++) {
+    tabs[i].addEventListener('click', function () {
+      setTab(this.getAttribute('data-tab'));
+    });
+  }
+
+  toggleAllBtn.addEventListener('click', function () {
+    isAll = !isAll;
+    root.classList.toggle('is-all-view', isAll);
+    toggleAllBtn.textContent = isAll ? '分页模式' : '全览模式';
+  });
+
+  var seqBtns = document.querySelectorAll('#seqSwitch .fb-seg-btn');
+  var seqPanels = document.querySelectorAll('.fb-seq-panel');
+  for (var s = 0; s < seqBtns.length; s++) {
+    seqBtns[s].addEventListener('click', function () {
+      var key = this.getAttribute('data-seq');
+      for (var k = 0; k < seqBtns.length; k++) {
+        seqBtns[k].classList.toggle('is-active', seqBtns[k] === this);
+      }
+      for (var p = 0; p < seqPanels.length; p++) {
+        seqPanels[p].classList.toggle('is-active', seqPanels[p].getAttribute('data-seq-panel') === key);
+      }
+    });
+  }
+
+  var fmtBtns = document.querySelectorAll('#fmtFilter .fb-seg-btn');
+  var fmtRows = document.querySelectorAll('#fmtTable tbody tr');
+  for (var f = 0; f < fmtBtns.length; f++) {
+    fmtBtns[f].addEventListener('click', function () {
+      var cat = this.getAttribute('data-fmt');
+      for (var k = 0; k < fmtBtns.length; k++) {
+        fmtBtns[k].classList.toggle('is-active', fmtBtns[k] === this);
+      }
+      for (var t = 0; t < fmtRows.length; t++) {
+        var match = cat === 'all' || fmtRows[t].getAttribute('data-cat') === cat;
+        fmtRows[t].classList.toggle('fb-hidden', !match);
+      }
+    });
+  }
+
+  function copyText(text, btn) {
+    var orig = btn.textContent;
+    function done(ok) {
+      btn.textContent = ok ? '已复制' : '复制失败';
+      setTimeout(function () { btn.textContent = orig; }, 1400);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+        return;
+      } catch (e) {}
+    }
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      done(ok);
+    } catch (e) {
+      done(false);
+    }
+  }
+
+  var copyBtns = document.querySelectorAll('.fb-copy-btn[data-copy-target]');
+  for (var b = 0; b < copyBtns.length; b++) {
+    copyBtns[b].addEventListener('click', function () {
+      var target = document.getElementById(this.getAttribute('data-copy-target'));
+      if (target) copyText(target.textContent || '', this);
+    });
+  }
+
+  var hash = (window.location.hash || '').replace('#', '');
+  if (hash === 'all') {
+    toggleAllBtn.click();
+  } else if (hash) {
+    for (var h = 0; h < tabs.length; h++) {
+      if (tabs[h].getAttribute('data-tab') === hash) {
+        setTab(hash);
+        break;
+      }
+    }
+  }
+})();
+</script>
+
+<script>
+(function () {
+  var themeBtn = document.getElementById('themeToggleBtn');
+  var printBtn = document.getElementById('printBtn');
+  var htmlEl = document.documentElement;
+  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    htmlEl.setAttribute('data-fb-theme', 'dark');
+  }
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      htmlEl.setAttribute('data-fb-theme', htmlEl.getAttribute('data-fb-theme') === 'dark' ? 'light' : 'dark');
+    });
+  }
+  if (printBtn) {
+    printBtn.addEventListener('click', function () {
+      var details = document.querySelectorAll('details.fb-details');
+      for (var i = 0; i < details.length; i++) details[i].setAttribute('open', 'open');
+      window.print();
+    });
+  }
+})();
+</script>
+</body>
+</html>

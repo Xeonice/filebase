@@ -1,0 +1,7 @@
+FROM jrottenberg/ffmpeg:7-alpine
+RUN apk add --no-cache python3
+WORKDIR /app
+COPY common.py ffmpeg_runner.py ./
+ENV RUNNER_PORT=8000 RUNNER_MODE=cli
+EXPOSE 8000
+ENTRYPOINT ["python3", "ffmpeg_runner.py"]

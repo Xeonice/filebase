@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY common.py docling_runner.py ./
+ENV RUNNER_PORT=8000 RUNNER_MODE=cli DOCLING_MODEL_DIR=/models
+EXPOSE 8000
+CMD ["python3", "docling_runner.py"]

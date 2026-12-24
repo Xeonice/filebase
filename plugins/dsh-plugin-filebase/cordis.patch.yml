@@ -1,0 +1,14 @@
+# Declarative DSH Cordis mount template for @filebase/dsh-plugin-filebase.
+# Verify exact DSH slot / MCP client plugin IDs against the target DSH version before M1.
+- insert:
+    - id: filebase
+      name: "@filebase/dsh-plugin-filebase"
+      config:
+        baseUrl: https://filebase.localhost
+        mcpEndpoint: https://filebase.localhost/mcp
+        tokenProvider: control-plane-session
+        features:
+          projectMountBar: true
+          atMention: true
+          archiveAgentOutput: true
+          collaborativeEdit: true

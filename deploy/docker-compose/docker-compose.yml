@@ -1,0 +1,233 @@
+name: filebase
+
+services:
+  # 入口代理：宿主机仅暴露 443 HTTPS 端口
+  caddy:
+    image: caddy:2-alpine
+    container_name: filebase-caddy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "443:443"
+    environment:
+      FILEBASE_DOMAIN: ${FILEBASE_DOMAIN:-filebase.localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - filebase-server
+      - collabora
+      - rustfs
+    networks:
+      - filebase-net
+      - collabora-isolated
+
+  # 核心 1：Rust 控制面（REST + /wopi + /mcp）
+  filebase-server:
+    build:
+      context: ../..
+      target: server
+    image: filebase-server:local
+    container_name: filebase-server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/filebase-server", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FILEBASE_BIND_ADDR: ${FILEBASE_BIND_ADDR:-0.0.0.0:8080}
+      DATABASE_URL: ${DATABASE_URL:-postgres://filebase:change-me-postgres-password@postgres:5432/filebase}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-filebase}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-change-me-rustfs-secret}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      COLLABORA_PUBLIC_URL: ${COLLABORA_PUBLIC_URL:-https://filebase.localhost}
+      WOPI_BASE_URL: ${WOPI_BASE_URL:-http://filebase-server:8080}
+      WOPI_TOKEN_TTL_SECS: ${WOPI_TOKEN_TTL_SECS:-1800}
+      TRUSTED_SERVICE_KEY: ${TRUSTED_SERVICE_KEY:-change-me-trusted-service-key}
+      CAPABILITY_JWT_SECRET: ${CAPABILITY_JWT_SECRET:-change-me-capability-jwt-secret}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-filebase.localhost,localhost,127.0.0.1}
+      FILEBASE_MAX_UPLOAD_BYTES: ${FILEBASE_MAX_UPLOAD_BYTES:-2147483648}
+      FILEBASE_SOFT_DELETE_DAYS: ${FILEBASE_SOFT_DELETE_DAYS:-30}
+      FILEBASE_AUDIT_RETENTION_DAYS: ${FILEBASE_AUDIT_RETENTION_DAYS:-365}
+      AUTO_RENDITION_ON_UPLOAD: ${AUTO_RENDITION_ON_UPLOAD:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+    networks:
+      - filebase-net
+      - collabora-isolated
+
+  # 核心 2：Rust 后台 Worker（Outbox 轮询 + OpenViking 同步 + GPU 串行调度）
+  filebase-worker:
+    build:
+      context: ../..
+      target: worker
+    image: filebase-worker:local
+    container_name: filebase-worker
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://filebase:change-me-postgres-password@postgres:5432/filebase}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_BUCKET: ${S3_BUCKET:-filebase}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-change-me-rustfs-secret}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      GPU_MAX_CONCURRENCY: ${GPU_MAX_CONCURRENCY:-1}
+      RENDITION_TIMEOUT_SECS: ${RENDITION_TIMEOUT_SECS:-600}
+      RENDITION_MAX_RETRIES: ${RENDITION_MAX_RETRIES:-3}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-2000}
+      OPENVIKING_BASE_URL: ${OPENVIKING_BASE_URL:-}
+      OPENVIKING_API_KEY: ${OPENVIKING_API_KEY:-}
+      OPENVIKING_RECONCILE_INTERVAL_SECS: ${OPENVIKING_RECONCILE_INTERVAL_SECS:-86400}
+      AUDIT_WEBHOOK_URL: ${AUDIT_WEBHOOK_URL:-}
+      MINERU_RUNNER_URL: ${MINERU_RUNNER_URL:-}
+      DOCLING_RUNNER_URL: ${DOCLING_RUNNER_URL:-}
+      FFMPEG_RUNNER_URL: ${FFMPEG_RUNNER_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+    networks:
+      - filebase-net
+
+  # 核心 3：PostgreSQL 16（9 张核心表 + 月分区审计）
+  postgres:
+    image: postgres:16-alpine
+    container_name: filebase-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-filebase}
+      POSTGRES_USER: ${POSTGRES_USER:-filebase}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres-password}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-filebase} -d ${POSTGRES_DB:-filebase}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - filebase-net
+
+  # 核心 4：Redis 7（WOPI 写锁 + jti 吊销黑名单）
+  redis:
+    image: redis:7-alpine
+    container_name: filebase-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - filebase-net
+
+  # 核心 5：RustFS（Apache 2.0 对象存储，禁用已归档的 MinIO CE）
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: filebase-rustfs
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-change-me-rustfs-secret}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    command: >
+      server /data
+      --address :9000
+      --console-address :9001
+      --access-key ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      --secret-key ${RUSTFS_SECRET_KEY:-change-me-rustfs-secret}
+    volumes:
+      - rustfs-data:/data
+    networks:
+      - filebase-net
+
+  # 核心 6：Collabora Online（MPL 2.0，独立禁外网网桥 + 离线中文字体挂载）
+  collabora:
+    image: collabora/code:latest
+    container_name: filebase-collabora
+    restart: unless-stopped
+    cap_add:
+      - MKNOD
+    environment:
+      DONT_GEN_SSL_CERT: "true"
+      aliasgroup1: ${COLLABORA_ALIASGROUP1:-https://filebase.localhost:443,https://filebase\\.localhost:443}
+      extra_params: "--o:ssl.enable=false --o:ssl.termination=true --o:logging.level=warning"
+    volumes:
+      - ./fonts:/opt/collaboraoffice/share/fonts/truetype/local:ro
+    networks:
+      - collabora-isolated
+
+  # 选配 Profile: media（图片/视频缩略图与转码）
+  ffmpeg-runner:
+    build:
+      context: ../../adapters/rendition-runners
+      dockerfile: Dockerfile.ffmpeg
+    image: ${FFMPEG_IMAGE:-filebase-ffmpeg-runner:local}
+    container_name: filebase-ffmpeg-runner
+    profiles: ["media"]
+    restart: unless-stopped
+    environment:
+      RUNNER_MODE: ${FFMPEG_RUNNER_MODE:-cli}
+      RUNNER_PORT: "8000"
+    networks:
+      - filebase-net
+
+  # 选配 Profile: av（上传病毒扫描）
+  clamav:
+    image: clamav/clamav:stable
+    container_name: filebase-clamav
+    profiles: ["av"]
+    restart: unless-stopped
+    volumes:
+      - clamav-data:/var/lib/clamav
+    networks:
+      - filebase-net
+
+networks:
+  filebase-net:
+    driver: bridge
+  # 严格隔离网桥：Collabora 无法访问公网、PostgreSQL 或 RustFS
+  collabora-isolated:
+    driver: bridge
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  pg-data:
+  redis-data:
+  rustfs-data:
+  clamav-data:

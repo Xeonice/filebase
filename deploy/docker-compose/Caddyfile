@@ -1,0 +1,52 @@
+# Filebase 单机唯一 HTTPS 入口（443）
+# 安全铁律：对所有外部请求强制剥离伪造的 Trusted 服务间透传头，并阻断 /internal/*。
+{$FILEBASE_DOMAIN:filebase.localhost} {
+	tls internal
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+	}
+
+	request_header -X-Service-Key
+	request_header -X-Tenant-Id
+	request_header -X-Actor-Id
+	request_header -X-Session-Id
+
+	handle /internal/* {
+		respond "forbidden" 403
+	}
+	handle /api/* {
+		reverse_proxy filebase-server:8080
+	}
+	handle /mcp* {
+		reverse_proxy filebase-server:8080
+	}
+	handle /wopi/* {
+		reverse_proxy filebase-server:8080
+	}
+	handle /healthz {
+		reverse_proxy filebase-server:8080
+	}
+	handle /readyz {
+		reverse_proxy filebase-server:8080
+	}
+
+	# Collabora Online 静态资源、发现接口与 WebSocket
+	handle /browser/* {
+		reverse_proxy collabora:9980
+	}
+	handle /hosting/* {
+		reverse_proxy collabora:9980
+	}
+	handle /cool/* {
+		reverse_proxy collabora:9980
+	}
+
+	# 浏览器短效 Presigned URL 直传 / HTTP Range 播放 RustFS（零中转）
+	handle_path /s3/* {
+		reverse_proxy rustfs:9000
+	}
+
+	respond "filebase gateway ready" 200
+}

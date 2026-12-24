@@ -1,0 +1,59 @@
+# Linux ≥16 GB NVIDIA GPU 叠加编排文件
+# 使用方法:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# 通过 filebase-worker 的 GPU_MAX_CONCURRENCY=1 串行调度，防止单卡 OOM。
+
+services:
+  filebase-worker:
+    environment:
+      GPU_MAX_CONCURRENCY: ${GPU_MAX_CONCURRENCY:-1}
+      RENDITION_TIMEOUT_SECS: ${RENDITION_TIMEOUT_SECS:-600}
+      RENDITION_MAX_RETRIES: ${RENDITION_MAX_RETRIES:-3}
+      MINERU_RUNNER_URL: ${MINERU_RUNNER_URL:-http://mineru-runner:8000}
+      DOCLING_RUNNER_URL: ${DOCLING_RUNNER_URL:-http://docling-runner:8000}
+
+  mineru-runner:
+    build:
+      context: ../../adapters/rendition-runners
+      dockerfile: Dockerfile.mineru
+    image: ${MINERU_IMAGE:-filebase-mineru-runner:local}
+    container_name: filebase-mineru-runner
+    restart: unless-stopped
+    environment:
+      RUNNER_MODE: ${MINERU_RUNNER_MODE:-cli}
+      RUNNER_PORT: "8000"
+      MINERU_MODEL_DIR: /models
+    volumes:
+      - ./models/mineru:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - filebase-net
+
+  docling-runner:
+    build:
+      context: ../../adapters/rendition-runners
+      dockerfile: Dockerfile.docling
+    image: ${DOCLING_IMAGE:-filebase-docling-runner:local}
+    container_name: filebase-docling-runner
+    restart: unless-stopped
+    environment:
+      RUNNER_MODE: ${DOCLING_RUNNER_MODE:-cli}
+      RUNNER_PORT: "8000"
+      DOCLING_MODEL_DIR: /models
+    volumes:
+      - ./models/docling:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - filebase-net
