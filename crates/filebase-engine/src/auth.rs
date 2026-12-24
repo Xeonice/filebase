@@ -26,6 +26,10 @@ pub fn key_epoch(tenant_id: &str, actor_id: &str) -> String {
     format!("revoke:epoch:{tenant_id}:{actor_id}")
 }
 
+pub fn key_cp_authz_epoch(actor_id: &str) -> String {
+    format!("cp:authz_epoch:{actor_id}")
+}
+
 /// Unified revocation payload supporting both legacy `{ jti, ttl_secs }` and
 /// Control Plane HANDOFF v1.1 `RevocationPayload`.
 #[derive(Debug, Clone, Deserialize)]
@@ -86,8 +90,9 @@ pub async fn is_jti_revoked(engine: &FilebaseEngine, jti: &str) -> Result<bool, 
 }
 
 /// Consensus C revocation check against shared Redis keys:
-/// `revoke:jti:{jti}`, `revoke:actor:{tenant}:{actor}`, `revoke:proj:{tenant}:{actor}:{proj}`,
-/// and `revoke:epoch:{tenant}:{actor}` (plus legacy `filebase:revoked:jti:{jti}`).
+/// `revoke:jti:{jti}`, `cp:authz_epoch:{actor}`, `revoke:actor:{tenant}:{actor}`,
+/// `revoke:proj:{tenant}:{actor}:{proj}`, and `revoke:epoch:{tenant}:{actor}`
+/// (plus legacy `filebase:revoked:jti:{jti}`).
 pub async fn check_revoked(
     engine: &FilebaseEngine,
     tenant_id: &str,
@@ -131,6 +136,16 @@ pub async fn check_revoked(
             vec![tid, "_"]
         };
         if let Some(epoch) = authz_epoch {
+            let cp_ep: Option<i64> = conn.get(key_cp_authz_epoch(aid)).await.map_err(|err| {
+                AppError::Internal(format!("redis get cp:authz_epoch revocation failed: {err}"))
+            })?;
+            if let Some(min_epoch) = cp_ep
+                && epoch < min_epoch
+            {
+                return Ok(Some(format!(
+                    "actor {aid} authz_epoch {epoch} < cp:authz_epoch {min_epoch}"
+                )));
+            }
             for t in &tenants {
                 let min_ep: Option<i64> = conn.get(key_epoch(t, aid)).await.map_err(|err| {
                     AppError::Internal(format!("redis get epoch revocation failed: {err}"))
@@ -396,4 +411,18 @@ pub async fn apply_revocation(
         keys_written,
         ttl_secs: ttl,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redis_revocation_key_formats_match_control_plane() {
+        assert_eq!(key_jti("fb_123"), "revoke:jti:fb_123");
+        assert_eq!(key_actor("t1", "u1"), "revoke:actor:t1:u1");
+        assert_eq!(key_proj("t1", "u1", "p1"), "revoke:proj:t1:u1:p1");
+        assert_eq!(key_epoch("t1", "u1"), "revoke:epoch:t1:u1");
+        assert_eq!(key_cp_authz_epoch("u1"), "cp:authz_epoch:u1");
+    }
 }

@@ -14,7 +14,7 @@ pub struct CreateProjectInput {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
-    pub sync_to_openviking_default: bool,
+    pub sync_to_openviking_default: Option<bool>,
     pub dlp_defaults: Option<serde_json::Value>,
     #[serde(default)]
     pub archived: Option<bool>,
@@ -59,14 +59,14 @@ pub async fn create_project(
         ));
     }
     let id = input.id.unwrap_or_else(Uuid::now_v7);
-    let dlp_defaults = input.dlp_defaults.unwrap_or_else(|| {
+    let default_dlp = || {
         serde_json::json!({
             "allow_download": true,
             "allow_print": false,
             "allow_copy": false,
             "watermark": true
         })
-    });
+    };
     let archived_at = input.archived.and_then(|a| a.then(Utc::now));
 
     let mut tx = engine
@@ -96,8 +96,8 @@ pub async fn create_project(
                 UPDATE projects
                 SET name = $3,
                     description = $4,
-                    sync_to_openviking_default = $5,
-                    dlp_defaults = $6,
+                    sync_to_openviking_default = COALESCE($5, sync_to_openviking_default),
+                    dlp_defaults = COALESCE($6, dlp_defaults),
                     archived_at = CASE
                         WHEN $7::boolean IS TRUE THEN COALESCE(archived_at, now())
                         WHEN $7::boolean IS FALSE THEN NULL
@@ -115,7 +115,7 @@ pub async fn create_project(
             .bind(name)
             .bind(input.description.trim())
             .bind(input.sync_to_openviking_default)
-            .bind(dlp_defaults)
+            .bind(input.dlp_defaults)
             .bind(input.archived)
             .fetch_one(&mut *tx)
             .await
@@ -138,8 +138,8 @@ pub async fn create_project(
             .bind(ctx.tenant_id())
             .bind(name)
             .bind(input.description.trim())
-            .bind(input.sync_to_openviking_default)
-            .bind(dlp_defaults)
+            .bind(input.sync_to_openviking_default.unwrap_or(false))
+            .bind(input.dlp_defaults.unwrap_or_else(default_dlp))
             .bind(ctx.actor_id())
             .bind(archived_at)
             .fetch_one(&mut *tx)
@@ -304,6 +304,7 @@ pub async fn list_projects(
     ctx: &AuthContext,
     include_archived: bool,
 ) -> Result<Vec<Project>, AppError> {
+    let filtered_projects: Vec<Uuid>;
     let mut qb = QueryBuilder::<Postgres>::new(
         r#"
         SELECT
@@ -317,10 +318,34 @@ pub async fn list_projects(
         qb.push(" AND archived_at IS NULL");
     }
     if let Some(allowed) = ctx.principal.allowed_projects() {
-        if allowed.is_empty() {
+        if ctx.principal.is_trusted() {
+            filtered_projects = allowed.to_vec();
+        } else {
+            let mut active = Vec::with_capacity(allowed.len());
+            for pid in allowed {
+                if crate::auth::check_revoked(
+                    engine,
+                    ctx.tenant_id(),
+                    ctx.actor_id(),
+                    Some(&pid.to_string()),
+                    ctx.principal.iat(),
+                    ctx.principal.authz_epoch(),
+                    ctx.principal.jti(),
+                )
+                .await?
+                .is_none()
+                {
+                    active.push(*pid);
+                }
+            }
+            filtered_projects = active;
+        }
+        if filtered_projects.is_empty() {
             return Ok(Vec::new());
         }
-        qb.push(" AND id = ANY(").push_bind(allowed).push(")");
+        qb.push(" AND id = ANY(")
+            .push_bind(filtered_projects.as_slice())
+            .push(")");
     }
     qb.push(" ORDER BY created_at DESC");
 
