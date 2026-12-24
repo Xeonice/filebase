@@ -179,6 +179,43 @@ pub(crate) async fn require_project_cap_audited(
     resource_type: &str,
     resource_id: &str,
 ) -> Result<(), AppError> {
+    if !ctx.principal.is_trusted()
+        && let Some(reason) = crate::auth::check_revoked(
+            engine,
+            ctx.tenant_id(),
+            ctx.actor_id(),
+            Some(&project_id.to_string()),
+            ctx.principal.iat(),
+            ctx.principal.authz_epoch(),
+            ctx.principal.jti(),
+        )
+        .await?
+    {
+        let _ = record_audit(
+            &engine.db,
+            AuditWrite {
+                tenant_id: ctx.tenant_id(),
+                actor_id: Some(ctx.actor_id()),
+                actor_type: ctx.actor_type(),
+                dsh_session_id: ctx.session_id(),
+                agent_run_id: None,
+                request_id: &ctx.request_id,
+                action: "auth.token_revoked",
+                resource_type,
+                resource_id,
+                artifact_sha256: None,
+                version_no: None,
+                outcome: AuditOutcome::Denied,
+                details: serde_json::json!({
+                    "project_id": project_id,
+                    "reason": reason
+                }),
+            },
+        )
+        .await;
+        return Err(AppError::Unauthorized(reason));
+    }
+
     if let Err(err) = ctx.principal.require_project_cap(project_id, cap) {
         let _ = record_audit(
             &engine.db,
@@ -198,6 +235,7 @@ pub(crate) async fn require_project_cap_audited(
                 details: serde_json::json!({
                     "project_id": project_id,
                     "required_cap": format!("{cap:?}"),
+                    "required_perm": err.required_perm(),
                     "reason": err.to_string()
                 }),
             },

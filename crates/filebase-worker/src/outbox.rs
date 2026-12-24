@@ -550,11 +550,12 @@ async fn mark_retry_or_dead_letter(
     Ok(false)
 }
 
-/// Optional push cursor forwarding unforwarded `audit_events` rows to the upper control plane.
+/// Push cursor forwarding unforwarded `audit_events` rows to Control Plane `POST /internal/v1/audit/ingest`.
 pub async fn forward_unforwarded_audits(
     db: &PgPool,
     http: &reqwest::Client,
     webhook_url: &str,
+    service_key: &str,
 ) -> anyhow::Result<usize> {
     let rows = sqlx::query(
         r#"
@@ -580,33 +581,53 @@ pub async fn forward_unforwarded_audits(
     for row in rows {
         let id: Uuid = row.get("id");
         let occurred_at: DateTime<Utc> = row.get("occurred_at");
+        let actor_type: String = row.get("actor_type");
+        let actor_kind = match actor_type.as_str() {
+            "user" => "human",
+            "agent" => "agent_runtime",
+            "service" => "service_account",
+            _ => "system",
+        };
+        let actor_id = row
+            .get::<Option<String>, _>("actor_id")
+            .unwrap_or_else(|| "system".to_owned());
+        let details: serde_json::Value = row.get("details");
+        let project_id = details
+            .get("project_id")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
         let sha: Option<String> = row.get("artifact_sha256");
         keys.push((id, occurred_at));
         payload_events.push(serde_json::json!({
-            "id": id,
+            "id": id.to_string(),
+            "occurred_at": occurred_at.to_rfc3339(),
             "tenant_id": row.get::<String, _>("tenant_id"),
-            "occurred_at": occurred_at,
-            "actor_id": row.get::<Option<String>, _>("actor_id"),
-            "actor_type": row.get::<String, _>("actor_type"),
-            "dsh_session_id": row.get::<Option<String>, _>("dsh_session_id"),
-            "agent_run_id": row.get::<Option<String>, _>("agent_run_id"),
+            "project_id": project_id,
+            "actor_id": actor_id,
+            "actor_kind": actor_kind,
             "request_id": row.get::<String, _>("request_id"),
             "action": row.get::<String, _>("action"),
             "resource_type": row.get::<String, _>("resource_type"),
             "resource_id": row.get::<String, _>("resource_id"),
-            "artifact_sha256": sha.map(|s| s.trim().to_owned()),
-            "version_no": row.get::<Option<i32>, _>("version_no"),
             "outcome": row.get::<String, _>("outcome"),
-            "details": row.get::<serde_json::Value, _>("details")
+            "details": {
+                "dsh_session_id": row.get::<Option<String>, _>("dsh_session_id"),
+                "agent_run_id": row.get::<Option<String>, _>("agent_run_id"),
+                "artifact_sha256": sha.map(|s| s.trim().to_owned()),
+                "version_no": row.get::<Option<i32>, _>("version_no"),
+                "meta": details
+            }
         }));
     }
 
-    let resp = http
-        .post(webhook_url)
-        .json(&serde_json::json!({ "events": payload_events }))
-        .send()
-        .await
-        .context("audit webhook push failed")?;
+    let mut req = http.post(webhook_url).json(&serde_json::json!({
+        "source_service": "filebase",
+        "events": payload_events
+    }));
+    if !service_key.trim().is_empty() {
+        req = req.header("X-Service-Key", service_key.trim());
+    }
+    let resp = req.send().await.context("audit webhook push failed")?;
     if !resp.status().is_success() {
         anyhow::bail!("audit webhook returned HTTP {}", resp.status());
     }

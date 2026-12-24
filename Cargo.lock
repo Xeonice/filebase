@@ -1248,9 +1248,11 @@ dependencies = [
  "chrono",
  "dotenvy",
  "jsonwebtoken",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
 ]
 

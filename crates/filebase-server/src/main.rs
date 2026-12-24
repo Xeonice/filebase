@@ -42,6 +42,8 @@ async fn main() -> anyhow::Result<()> {
     info!(
         bind_addr = %config.bind_addr,
         migrate_only,
+        cp_auth_mode = config.cp_auth_mode.as_str(),
+        cp_jwks_url = ?config.cp_jwks_url,
         max_upload_bytes = config.max_upload_bytes,
         soft_delete_days = config.soft_delete_days,
         audit_retention_days = config.audit_retention_days,
@@ -77,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mcp_allowed_hosts = config.mcp_allowed_hosts.clone();
     let bind_addr = config.bind_addr.clone();
-    let auth = AuthVerifier::new(&config.trusted_service_key, &config.capability_jwt_secret);
+    let auth = AuthVerifier::from_config(&config);
     let engine = FilebaseEngine::new(config, auth, db, redis, s3);
 
     let app = Router::new()

@@ -14,6 +14,20 @@ pub enum Capability {
     Delete,
 }
 
+impl Capability {
+    pub fn as_perm_code(self) -> &'static str {
+        match self {
+            Self::Read => "filebase.artifact:read",
+            Self::Preview => "filebase.artifact:preview",
+            Self::Download => "filebase.artifact:download",
+            Self::Upload => "filebase.artifact:upload",
+            Self::WopiWrite => "filebase.artifact:wopi_write",
+            Self::AgentWrite => "filebase.artifact:agent_write",
+            Self::Delete => "filebase.artifact:delete",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactOrigin {
@@ -191,6 +205,16 @@ pub struct DlpPolicy {
     pub allow_copy: bool,
     #[serde(default)]
     pub watermark: Option<String>,
+}
+
+impl DlpPolicy {
+    pub fn non_empty_watermark(&self) -> Option<String> {
+        self.watermark
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    }
 }
 
 impl Default for DlpPolicy {

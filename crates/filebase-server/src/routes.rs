@@ -1,9 +1,8 @@
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use filebase_core::AppError;
-use filebase_engine::FilebaseEngine;
 use filebase_engine::artifacts::{
     CompleteUploadInput, InitUploadInput, ListArtifactsQuery, ReadTextQuery, RequestRenditionInput,
     SaveAgentOutputInput, complete_upload, get_artifact_detail, get_download_url, get_preview_url,
@@ -13,23 +12,13 @@ use filebase_engine::artifacts::{
 };
 use filebase_engine::audit::{ListAuditQuery, list_audit_events};
 use filebase_engine::projects::{
-    CreateFolderInput, CreateProjectInput, create_folder, create_project, get_project,
-    list_folders, list_projects, revoke_project_sync,
+    CreateFolderInput, CreateProjectInput, UpdateProjectInput, create_folder, create_project,
+    get_project, list_folders, list_projects, revoke_project_sync, update_project,
 };
+use filebase_engine::{FilebaseEngine, RevocationInput};
 use filebase_wopi::session::{OpenWopiSessionInput, open_wopi_session};
 use serde::Deserialize;
 use uuid::Uuid;
-
-#[derive(Debug, Deserialize)]
-struct RevokeTokenRequest {
-    jti: String,
-    #[serde(default = "default_revoke_ttl")]
-    ttl_secs: u64,
-}
-
-fn default_revoke_ttl() -> u64 {
-    3_600
-}
 
 #[derive(Debug, Default, Deserialize)]
 struct ListProjectsQuery {
@@ -45,6 +34,11 @@ struct PresignUrlRequest {
 pub fn api_router(engine: FilebaseEngine) -> Router {
     Router::new()
         .route("/internal/tokens/revoke", post(revoke_token))
+        .route("/internal/projects", post(post_project))
+        .route(
+            "/internal/projects/{project_id}",
+            patch(patch_internal_project),
+        )
         .route(
             "/internal/projects/{project_id}/revoke-sync",
             post(post_revoke_project_sync),
@@ -114,14 +108,23 @@ pub fn api_router(engine: FilebaseEngine) -> Router {
 async fn revoke_token(
     State(engine): State<FilebaseEngine>,
     headers: HeaderMap,
-    Json(payload): Json<RevokeTokenRequest>,
+    Json(payload): Json<RevocationInput>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let resp = engine
-        .revoke_jti(&headers, &payload.jti, payload.ttl_secs)
-        .await?;
+    let resp = engine.apply_revocation(&headers, payload).await?;
     Ok(Json(serde_json::to_value(resp).map_err(|err| {
         AppError::Internal(format!("serialization error: {err}"))
     })?))
+}
+
+async fn patch_internal_project(
+    State(engine): State<FilebaseEngine>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+    Json(input): Json<UpdateProjectInput>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let ctx = engine.authenticate(&headers, None).await?;
+    let project = update_project(&engine, &ctx, project_id, input).await?;
+    Ok(Json(serde_json::json!({ "project": project })))
 }
 
 async fn get_audit_events(

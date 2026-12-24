@@ -16,6 +16,17 @@ pub struct CreateProjectInput {
     #[serde(default)]
     pub sync_to_openviking_default: bool,
     pub dlp_defaults: Option<serde_json::Value>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateProjectInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub sync_to_openviking_default: Option<bool>,
+    pub dlp_defaults: Option<serde_json::Value>,
+    pub archived: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +67,7 @@ pub async fn create_project(
             "watermark": true
         })
     });
+    let archived_at = input.archived.and_then(|a| a.then(Utc::now));
 
     let mut tx = engine
         .db
@@ -63,27 +75,79 @@ pub async fn create_project(
         .await
         .map_err(|err| AppError::Internal(format!("failed to begin tx: {err}")))?;
 
-    let row = sqlx::query(
-        r#"
-        INSERT INTO projects (
-            id, tenant_id, name, description, sync_to_openviking_default,
-            dlp_defaults, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING
-            id, tenant_id, name, description, sync_to_openviking_default,
-            dlp_defaults, created_by, archived_at, created_at, updated_at
-        "#,
-    )
-    .bind(id)
-    .bind(ctx.tenant_id())
-    .bind(name)
-    .bind(input.description.trim())
-    .bind(input.sync_to_openviking_default)
-    .bind(dlp_defaults)
-    .bind(ctx.actor_id())
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(map_pg_conflict_or_internal)?;
+    let existing_tenant =
+        sqlx::query_scalar::<_, String>("SELECT tenant_id FROM projects WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|err| {
+                AppError::Internal(format!("failed to check existing project: {err}"))
+            })?;
+
+    let (row, audit_action) = match existing_tenant {
+        Some(owner_tenant) if owner_tenant != ctx.tenant_id() => {
+            return Err(AppError::Conflict(format!(
+                "project id {id} already belongs to another tenant"
+            )));
+        }
+        Some(_) => {
+            let row = sqlx::query(
+                r#"
+                UPDATE projects
+                SET name = $3,
+                    description = $4,
+                    sync_to_openviking_default = $5,
+                    dlp_defaults = $6,
+                    archived_at = CASE
+                        WHEN $7::boolean IS TRUE THEN COALESCE(archived_at, now())
+                        WHEN $7::boolean IS FALSE THEN NULL
+                        ELSE archived_at
+                    END,
+                    updated_at = now()
+                WHERE tenant_id = $1 AND id = $2
+                RETURNING
+                    id, tenant_id, name, description, sync_to_openviking_default,
+                    dlp_defaults, created_by, archived_at, created_at, updated_at
+                "#,
+            )
+            .bind(ctx.tenant_id())
+            .bind(id)
+            .bind(name)
+            .bind(input.description.trim())
+            .bind(input.sync_to_openviking_default)
+            .bind(dlp_defaults)
+            .bind(input.archived)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_pg_conflict_or_internal)?;
+            (row, "project.synced")
+        }
+        None => {
+            let row = sqlx::query(
+                r#"
+                INSERT INTO projects (
+                    id, tenant_id, name, description, sync_to_openviking_default,
+                    dlp_defaults, created_by, archived_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                RETURNING
+                    id, tenant_id, name, description, sync_to_openviking_default,
+                    dlp_defaults, created_by, archived_at, created_at, updated_at
+                "#,
+            )
+            .bind(id)
+            .bind(ctx.tenant_id())
+            .bind(name)
+            .bind(input.description.trim())
+            .bind(input.sync_to_openviking_default)
+            .bind(dlp_defaults)
+            .bind(ctx.actor_id())
+            .bind(archived_at)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_pg_conflict_or_internal)?;
+            (row, "project.created")
+        }
+    };
 
     let project = map_project(&row);
     let project_id_str = project.id.to_string();
@@ -96,7 +160,7 @@ pub async fn create_project(
             dsh_session_id: ctx.session_id(),
             agent_run_id: None,
             request_id: &ctx.request_id,
-            action: "project.created",
+            action: audit_action,
             resource_type: "project",
             resource_id: &project_id_str,
             artifact_sha256: None,
@@ -104,6 +168,124 @@ pub async fn create_project(
             outcome: AuditOutcome::Success,
             details: serde_json::json!({
                 "name": project.name,
+                "archived": project.archived_at.is_some(),
+                "sync_to_openviking_default": project.sync_to_openviking_default
+            }),
+        },
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|err| AppError::Internal(format!("failed to commit tx: {err}")))?;
+
+    Ok(project)
+}
+
+pub async fn update_project(
+    engine: &FilebaseEngine,
+    ctx: &AuthContext,
+    project_id: Uuid,
+    input: UpdateProjectInput,
+) -> Result<Project, AppError> {
+    if !ctx.principal.is_trusted() {
+        return Err(AppError::Forbidden(
+            "updating projects requires trusted service key".to_owned(),
+        ));
+    }
+
+    let mut tx = engine
+        .db
+        .begin()
+        .await
+        .map_err(|err| AppError::Internal(format!("failed to begin tx: {err}")))?;
+
+    let existing = sqlx::query(
+        r#"
+        SELECT
+            id, tenant_id, name, description, sync_to_openviking_default,
+            dlp_defaults, created_by, archived_at, created_at, updated_at
+        FROM projects
+        WHERE tenant_id = $1 AND id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(ctx.tenant_id())
+    .bind(project_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|err| AppError::Internal(format!("failed to fetch project: {err}")))?
+    .ok_or_else(|| AppError::NotFound(format!("project {project_id} not found")))?;
+
+    let cur = map_project(&existing);
+    let next_name = match input.name.as_deref().map(str::trim) {
+        Some(n) if !n.is_empty() => n.to_owned(),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "project name cannot be empty".to_owned(),
+            ));
+        }
+        None => cur.name,
+    };
+    let next_desc = input
+        .description
+        .map(|d| d.trim().to_owned())
+        .unwrap_or(cur.description);
+    let next_sync = input
+        .sync_to_openviking_default
+        .unwrap_or(cur.sync_to_openviking_default);
+    let next_dlp = input.dlp_defaults.unwrap_or(cur.dlp_defaults);
+
+    let row = sqlx::query(
+        r#"
+        UPDATE projects
+        SET name = $3,
+            description = $4,
+            sync_to_openviking_default = $5,
+            dlp_defaults = $6,
+            archived_at = CASE
+                WHEN $7::boolean IS TRUE THEN COALESCE(archived_at, now())
+                WHEN $7::boolean IS FALSE THEN NULL
+                ELSE archived_at
+            END,
+            updated_at = now()
+        WHERE tenant_id = $1 AND id = $2
+        RETURNING
+            id, tenant_id, name, description, sync_to_openviking_default,
+            dlp_defaults, created_by, archived_at, created_at, updated_at
+        "#,
+    )
+    .bind(ctx.tenant_id())
+    .bind(project_id)
+    .bind(&next_name)
+    .bind(&next_desc)
+    .bind(next_sync)
+    .bind(next_dlp)
+    .bind(input.archived)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(map_pg_conflict_or_internal)?;
+
+    let project = map_project(&row);
+    let pid_str = project.id.to_string();
+    record_audit_in_tx(
+        &mut tx,
+        AuditWrite {
+            tenant_id: ctx.tenant_id(),
+            actor_id: Some(ctx.actor_id()),
+            actor_type: ctx.actor_type(),
+            dsh_session_id: ctx.session_id(),
+            agent_run_id: None,
+            request_id: &ctx.request_id,
+            action: "project.updated",
+            resource_type: "project",
+            resource_id: &pid_str,
+            artifact_sha256: None,
+            version_no: None,
+            outcome: AuditOutcome::Success,
+            details: serde_json::json!({
+                "name": project.name,
+                "archived": project.archived_at.is_some(),
                 "sync_to_openviking_default": project.sync_to_openviking_default
             }),
         },

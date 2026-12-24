@@ -10,7 +10,7 @@ use filebase_storage::S3Storage;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub use auth::RevokeTokenResponse;
+pub use auth::{RevocationInput, RevokeTokenResponse};
 
 #[derive(Clone)]
 pub struct FilebaseEngine {
@@ -53,6 +53,14 @@ impl FilebaseEngine {
         ttl_secs: u64,
     ) -> Result<RevokeTokenResponse, AppError> {
         auth::revoke_jti(self, headers, jti, ttl_secs).await
+    }
+
+    pub async fn apply_revocation(
+        &self,
+        headers: &HeaderMap,
+        input: RevocationInput,
+    ) -> Result<RevokeTokenResponse, AppError> {
+        auth::apply_revocation(self, headers, input).await
     }
 }
 

@@ -1,5 +1,32 @@
 use std::env;
 
+/// Authentication cutover mode aligned with Control Plane HANDOFF v1.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpAuthMode {
+    Standalone,
+    Dual,
+    Jwks,
+}
+
+impl CpAuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Dual => "dual",
+            Self::Jwks => "jwks",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "standalone" | "legacy" => Some(Self::Standalone),
+            "dual" => Some(Self::Dual),
+            "jwks" | "cp_only" => Some(Self::Jwks),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub bind_addr: String,
@@ -11,6 +38,10 @@ pub struct AppConfig {
     pub s3_access_key: String,
     pub s3_secret_key: String,
     pub s3_region: String,
+    pub cp_internal_url: Option<String>,
+    pub cp_jwks_url: Option<String>,
+    pub cp_auth_mode: CpAuthMode,
+    pub cp_expected_issuer: String,
     pub trusted_service_key: String,
     pub capability_jwt_secret: String,
     pub mcp_allowed_hosts: Vec<String>,
@@ -45,6 +76,30 @@ impl AppConfig {
             .map(ToOwned::to_owned)
             .collect();
 
+        let cp_internal_url = env_opt("CP_INTERNAL_URL");
+        let cp_jwks_url = env_opt("CP_JWKS_URL").or_else(|| {
+            cp_internal_url
+                .as_deref()
+                .map(|base| format!("{}/.well-known/jwks.json", base.trim_end_matches('/')))
+        });
+        let cp_auth_mode = env_opt("CP_AUTH_MODE")
+            .and_then(|v| CpAuthMode::parse(&v))
+            .unwrap_or(if cp_jwks_url.is_some() {
+                CpAuthMode::Jwks
+            } else {
+                CpAuthMode::Standalone
+            });
+        let trusted_service_key = env_opt("CP_SERVICE_KEY")
+            .or_else(|| env_opt("TRUSTED_SERVICE_KEY"))
+            .unwrap_or_else(|| "dev-trusted-service-key".to_owned());
+        let audit_webhook_url = env_opt("CP_AUDIT_INGEST_URL")
+            .or_else(|| env_opt("AUDIT_WEBHOOK_URL"))
+            .or_else(|| {
+                cp_internal_url
+                    .as_deref()
+                    .map(|base| format!("{}/internal/v1/audit/ingest", base.trim_end_matches('/')))
+            });
+
         Self {
             bind_addr: env_or("FILEBASE_BIND_ADDR", "0.0.0.0:8080"),
             database_url: env_or(
@@ -58,7 +113,11 @@ impl AppConfig {
             s3_access_key: env_or("S3_ACCESS_KEY", "rustfsadmin"),
             s3_secret_key: env_or("S3_SECRET_KEY", "rustfsadmin"),
             s3_region: env_or("S3_REGION", "us-east-1"),
-            trusted_service_key: env_or("TRUSTED_SERVICE_KEY", "dev-trusted-service-key"),
+            cp_internal_url,
+            cp_jwks_url,
+            cp_auth_mode,
+            cp_expected_issuer: env_or("CP_EXPECTED_ISSUER", "control-plane"),
+            trusted_service_key,
             capability_jwt_secret: env_or("CAPABILITY_JWT_SECRET", "dev-capability-jwt-secret"),
             mcp_allowed_hosts,
             gpu_max_concurrency: env_parse("GPU_MAX_CONCURRENCY", 1usize).max(1),
@@ -71,7 +130,7 @@ impl AppConfig {
                 "OPENVIKING_RECONCILE_INTERVAL_SECS",
                 86_400u64,
             ),
-            audit_webhook_url: env_opt("AUDIT_WEBHOOK_URL"),
+            audit_webhook_url,
             collabora_public_url: env_or("COLLABORA_PUBLIC_URL", "https://filebase.localhost"),
             wopi_base_url: env_or("WOPI_BASE_URL", "http://filebase-server:8080"),
             wopi_token_ttl_secs: env_parse("WOPI_TOKEN_TTL_SECS", 1_800u64).clamp(60, 7_200),

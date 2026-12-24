@@ -14,7 +14,7 @@ use filebase_engine::artifacts::{
     save_wopi_version,
 };
 use filebase_engine::audit::{AuditWrite, record_audit};
-use filebase_engine::auth::is_jti_revoked;
+use filebase_engine::auth::check_revoked;
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -106,19 +106,34 @@ async fn authenticate_wopi(
         ));
     }
 
-    if is_jti_revoked(engine, &claims.jti).await? {
+    if let Some(reason) = check_revoked(
+        engine,
+        &claims.tenant_id,
+        &claims.actor_id,
+        Some(&claims.project_id.to_string()),
+        claims.source_iat,
+        claims.source_authz_epoch,
+        Some(&claims.jti),
+    )
+    .await?
+    {
         audit_revoked(engine, &claims, &request_id, &claims.jti).await;
-        return Err(AppError::Unauthorized(
-            "wopi token has been revoked".to_owned(),
-        ));
+        return Err(AppError::Unauthorized(reason));
     }
     if let Some(src_jti) = claims.source_jti.as_deref()
-        && is_jti_revoked(engine, src_jti).await?
+        && let Some(reason) = check_revoked(
+            engine,
+            &claims.tenant_id,
+            &claims.actor_id,
+            Some(&claims.project_id.to_string()),
+            claims.source_iat,
+            claims.source_authz_epoch,
+            Some(src_jti),
+        )
+        .await?
     {
         audit_revoked(engine, &claims, &request_id, src_jti).await;
-        return Err(AppError::Unauthorized(
-            "source capability token has been revoked".to_owned(),
-        ));
+        return Err(AppError::Unauthorized(reason));
     }
 
     Ok((claims, request_id))
@@ -194,7 +209,7 @@ async fn check_file_info(
         disable_print: !claims.dlp.allow_print,
         disable_copy: !claims.dlp.allow_copy,
         user_can_not_write_relative: !claims.can_write,
-        watermark_text: claims.dlp.watermark,
+        watermark_text: claims.dlp.non_empty_watermark(),
     }))
 }
 

@@ -75,7 +75,13 @@ async fn main() -> anyhow::Result<()> {
                 "outbox --once pass completed"
             );
             if let Some(webhook_url) = config.audit_webhook_url.as_deref() {
-                let forwarded = outbox::forward_unforwarded_audits(&db, &http, webhook_url).await?;
+                let forwarded = outbox::forward_unforwarded_audits(
+                    &db,
+                    &http,
+                    webhook_url,
+                    &config.trusted_service_key,
+                )
+                .await?;
                 info!(forwarded, "audit webhook --once pass completed");
             }
         }
@@ -119,7 +125,13 @@ async fn main() -> anyhow::Result<()> {
                     Err(err) => warn!(error = %err, "outbox poll iteration failed"),
                 }
                 if let Some(webhook_url) = config.audit_webhook_url.as_deref()
-                    && let Err(err) = outbox::forward_unforwarded_audits(&db, &http, webhook_url).await
+                    && let Err(err) = outbox::forward_unforwarded_audits(
+                        &db,
+                        &http,
+                        webhook_url,
+                        &config.trusted_service_key,
+                    )
+                    .await
                 {
                     warn!(error = %err, "audit forwarding failed");
                 }

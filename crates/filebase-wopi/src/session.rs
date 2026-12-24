@@ -104,6 +104,8 @@ pub async fn open_wopi_session(
         iss: WOPI_TOKEN_ISSUER.to_owned(),
         jti: format!("wopi_{}", Uuid::now_v7()),
         source_jti: ctx.principal.jti().map(ToOwned::to_owned),
+        source_iat: ctx.principal.iat(),
+        source_authz_epoch: ctx.principal.authz_epoch(),
         tenant_id: ctx.tenant_id().to_owned(),
         actor_id: ctx.actor_id().to_owned(),
         actor_display_name,
@@ -111,7 +113,10 @@ pub async fn open_wopi_session(
         project_id: artifact.project_id,
         artifact_id,
         can_write,
-        dlp: dlp.clone(),
+        dlp: DlpPolicy {
+            watermark: dlp.non_empty_watermark(),
+            ..dlp
+        },
         exp,
     };
 
